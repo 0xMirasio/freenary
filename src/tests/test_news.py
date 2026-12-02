@@ -89,6 +89,17 @@ class NewsTests(unittest.TestCase):
         for expected in ('bullish', 'Bearer ' + token['token'], '(2)', '- FR1', '- US2', '21h00'):
             self.assertIn(expected, prompt.replace('Toutes', 'toutes'))
 
+    def test_instrument_list_follows_tradingview(self):
+        with server.db_connect() as db:
+            db.execute("INSERT INTO trading_watchlist VALUES(2,'ZZZ')")
+            db.execute("INSERT INTO trading_watchlist VALUES(2,'AAA')")
+            db.execute("INSERT INTO trading_order VALUES(2,'ZZZ',NULL,0)")
+        config = self.call('/api/news/config', cookie='alice')[1]
+        self.assertEqual([item['identifier'] for item in config['instruments']], ['ZZZ', 'AAA'])
+        self.assertTrue(all('Suivi' in item['sources'] for item in config['instruments']))
+        self.call('/api/trading/watchlist', {'identifier': 'ZZZ', 'remove': True}, 'alice')
+        self.assertEqual([item['identifier'] for item in self.call('/api/news/config', cookie='alice')[1]['instruments']], ['AAA'])
+
     def test_validation(self):
         token = self.call('/api/news/tokens', {'name': 'k'}, 'alice')[1]['token']
         for bad in ({'isin': 'bad isin', 'title': 't', 'content': 'c'}, {'isin': 'FR1', 'title': '', 'content': 'c'},

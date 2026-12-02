@@ -64,12 +64,14 @@ function renderInstruments() {
   const items = state.config.instruments;
   if (!items.length) list.append(node('li', 'Aucun instrument : ajoutez un ISIN ci-dessus.', 'news-empty'));
   for (const item of items) {
-    const row = node('li'), label = node('label'), box = node('input');
+    const row = node('li', null, item.sources.includes('Suivi') ? 'news-saved' : ''), label = node('label'), box = node('input');
     box.type = 'checkbox'; box.checked = state.selected.has(item.identifier);
     box.addEventListener('change', () => { box.checked ? state.selected.add(item.identifier) : state.selected.delete(item.identifier); saveTracked(); });
     const text = node('span'); text.append(node('strong', item.identifier));
     if (item.name) text.append(node('span', item.name, 'news-name'));
     label.append(box, text); row.append(label);
+    const origin = item.sources.includes('Suivi') ? '★ TradingView' : item.sources.join(' · ');
+    if (origin) row.append(node('span', origin, item.sources.includes('Suivi') ? 'news-origin news-origin-saved' : 'news-origin'));
     if (item.articles) row.append(node('span', `${item.articles} actu${item.articles > 1 ? 's' : ''}`, 'news-badge'));
     list.append(row);
   }
@@ -152,8 +154,7 @@ $('#newsAddForm').addEventListener('submit', event => {
   if (!/^[A-Z0-9.^=-]{1,40}$/.test(value)) { $('#newsSetupError').textContent = 'Indiquez un ticker ou un ISIN valide.'; return; }
   $('#newsSetupError').textContent = '';
   if (!state.config.instruments.some(item => item.identifier === value)) state.config.instruments.push({ identifier: value, name: null, sources: ['Ajouté'], tracked: true, articles: 0 });
-  state.config.instruments.sort((a, b) => a.identifier.localeCompare(b.identifier));
-  state.selected.add(value); event.target.reset(); saveTracked();
+    state.selected.add(value); event.target.reset(); saveTracked();
 });
 $('#newsAll').addEventListener('change', event => {
   state.selected = new Set(event.target.checked ? state.config.instruments.map(item => item.identifier) : []); saveTracked();

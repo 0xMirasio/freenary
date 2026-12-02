@@ -844,7 +844,14 @@ trading_service = TradingService(
 
 
 trading_workspace = TradingWorkspace(db_connect, trading_service.instruments)
-news_service = NewsService(db_connect, trading_service.instruments)
+def tradingview_instruments(user_id, include_hidden=False):
+    if include_hidden:
+        return trading_service.instruments(user_id, include_hidden=True)
+    items = trading_workspace.state(user_id)["instruments"]
+    return sorted(items, key=lambda item: (item["position"] is None, item["position"] or 0, item["identifier"]))
+
+
+news_service = NewsService(db_connect, tradingview_instruments)
 
 
 def paper_fx(currency):

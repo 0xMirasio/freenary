@@ -88,12 +88,12 @@ class NewsService:
                 "SELECT identifier FROM news_tracked WHERE user_id=? ORDER BY identifier", (user_id,))]
             counts = {row["identifier"]: row["total"] for row in db.execute(
                 "SELECT identifier,COUNT(*) AS total FROM news_articles WHERE user_id=? GROUP BY identifier", (user_id,))}
-        known = {item["identifier"]: item for item in self.instruments(user_id)}
+        known = {item["identifier"]: item for item in self.instruments(user_id)}  # same list and order as TradingView
         for identifier in tracked:
             known.setdefault(identifier, {"identifier": identifier, "name": None, "sources": ["Ajouté"]})
         instruments = [{"identifier": item["identifier"], "name": item.get("name"), "sources": item.get("sources", []),
                         "tracked": item["identifier"] in tracked, "articles": counts.get(item["identifier"], 0)}
-                       for item in sorted(known.values(), key=lambda item: item["identifier"])]
+                       for item in known.values()]
         return {"tokens": tokens, "instruments": instruments, "intervals": INTERVALS}
 
     def set_tracked(self, user_id, identifiers):
