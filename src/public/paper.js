@@ -202,7 +202,7 @@ function renderComparison() {
   $('#compareRealValue').textContent=money.format(real.value);
   $('#compareVirtualValue').textContent=virtual.account?money.format(virtual.value):'—';
   $('#comparisonEmpty').hidden=!!virtual.account && !!real.assets.length;
-  $('#comparisonEmpty').innerHTML=!virtual.account?'Créez votre portefeuille <a href="/virtuel.html">virtuel</a> pour commencer la comparaison.':!real.assets.length?'Importez vos positions dans le <a href="/">portefeuille réel</a> pour comparer les deux portefeuilles.':'';
+  $('#comparisonEmpty').innerHTML=!virtual.account?'Créez votre portefeuille <a href="/virtuel.html">virtuel</a> pour commencer la comparaison.':!real.assets.length?'Importez vos positions dans le <a href="/index.html">portefeuille réel</a> pour comparer les deux portefeuilles.':'';
   const series=comparisonSeriesForPeriod(data.series,selectedComparisonRange), latest=series[series.length-1];
   const periodLabel=comparisonPeriods[selectedComparisonRange].label;
   for(const button of document.querySelectorAll('#comparisonRangeTabs button')) {

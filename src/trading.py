@@ -1,0 +1,225 @@
+"""Instrument watchlists and persistent native-currency OHLCV history."""
+from bisect import bisect_right
+import json
+import logging
+import math
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from paper import identifier_value
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS trading_watchlist (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    identifier TEXT NOT NULL,
+    PRIMARY KEY (user_id, identifier)
+);
+CREATE TABLE IF NOT EXISTS trading_history (
+    identifier TEXT NOT NULL,
+    interval TEXT NOT NULL,
+    attempted_at INTEGER NOT NULL,
+    updated_at INTEGER,
+    metadata TEXT,
+    bars TEXT,
+    PRIMARY KEY (identifier, interval)
+);
+"""
+HOUR = 3600
+PERIODS = {"1h": ("1h", None), "1d": ("1h", None), "6m": ("1d", 183),
+           "1y": ("1d", 365), "all": ("1d", None)}
+
+
+def extended_sessions(meta):
+    regular = meta.get("tradingPeriods") or {}
+    current = meta.get("currentTradingPeriod") or {}
+    sessions = []
+    for phase in ("pre", "post"):
+        periods = regular.get(phase, []) if isinstance(regular, dict) else []
+        periods = [session for day in periods for session in day]
+        if current.get(phase):
+            periods.append(current[phase])
+        for session in periods:
+            start, end = session.get("start"), session.get("end")
+            if isinstance(start, int) and isinstance(end, int) and end > start:
+                sessions.append((start, end, phase))
+    return sorted(set(sessions))
+
+
+def extract_bars(market, interval):
+    meta = market.get("meta") or {}
+    if meta.get("dataGranularity") != interval:
+        raise ValueError(f"Résolution de cotation indisponible : {interval}")
+    quote = ((market.get("indicators") or {}).get("quote") or [{}])[0]
+    bars = []
+    sessions = extended_sessions(meta) if interval == "1h" else []
+    starts = [session[0] for session in sessions]
+    for index, timestamp in enumerate(market.get("timestamp") or []):
+        values = [(quote.get(key) or [])[index] if index < len(quote.get(key) or []) else None
+                  for key in ("open", "high", "low", "close", "volume")]
+        if not all(isinstance(value, (int, float)) and math.isfinite(value) for value in values[:4]):
+            continue
+        volume = values[4]
+        if not isinstance(volume, (int, float)) or not math.isfinite(volume) or volume < 0:
+            volume = None
+        preceding = bisect_right(starts, timestamp) - 1
+        phase = sessions[preceding][2] if preceding >= 0 and timestamp < sessions[preceding][1] else None
+        bars.append([int(timestamp), *values[:4], volume, phase])
+    if not bars or not meta.get("currency"):
+        raise ValueError("Aucune bougie exploitable pour cette cotation.")
+    price = meta.get("regularMarketPrice")
+    return bars, {
+        "currency": meta["currency"],
+        "timezone": meta.get("exchangeTimezoneName") or "UTC",
+        "name": meta.get("longName") or meta.get("shortName"),
+        "symbol": meta.get("symbol"),
+        "price": price if isinstance(price, (int, float)) and math.isfinite(price) else bars[-1][4],
+        "asOf": meta.get("regularMarketTime") or bars[-1][0],
+    }
+
+
+class TradingService:
+    def __init__(self, connect, csv_rows, resolve, fetch_market):
+        self.connect = connect
+        self.csv_rows = csv_rows
+        self.resolve = resolve
+        self.fetch_market = fetch_market
+        self.locks = [threading.Lock() for _ in range(64)]
+        self.provider_slots = threading.BoundedSemaphore(4)
+
+    def instruments(self, user_id):
+        instruments = {}
+
+        def add(identifier, source, name=None):
+            try:
+                identifier = identifier_value(identifier)
+            except ValueError:
+                return
+            item = instruments.setdefault(identifier, {"identifier": identifier, "sources": [], "name": None})
+            if source not in item["sources"]:
+                item["sources"].append(source)
+            if name and not item["name"]:
+                item["name"] = name
+
+        with closing(self.connect()) as db:
+            real = db.execute("SELECT csv_text FROM portfolios WHERE user_id=?", (user_id,)).fetchone()
+            user = db.execute("SELECT email FROM users WHERE id=?", (user_id,)).fetchone()
+            if real or (user and user["email"] == "user"):
+                for row in self.csv_rows(real["csv_text"] if real else None):
+                    try:
+                        held = float(row["shares"].replace(",", ".")) > 0
+                    except ValueError:
+                        continue
+                    if held and row["identifier"].upper() != "LIQUIDITY_EURO":
+                        add(row["identifier"], "Réel", row["name"])
+            for row in db.execute("SELECT identifier,name FROM paper_positions WHERE user_id=? AND shares>0", (user_id,)):
+                add(row["identifier"], "Virtuel", row["name"])
+            for row in db.execute("SELECT identifier FROM trading_watchlist WHERE user_id=?", (user_id,)):
+                add(row["identifier"], "Suivi")
+            if instruments:
+                for offset in range(0, len(instruments), 500):
+                    ids = list(instruments)[offset:offset+500]
+                    placeholders = ",".join("?" for _ in ids)
+                    rows = db.execute(f"SELECT identifier,metadata,updated_at FROM trading_history WHERE interval='1h' AND identifier IN ({placeholders})", ids)
+                    for row in rows:
+                        if row["metadata"]:
+                            meta = json.loads(row["metadata"])
+                            item = instruments[row["identifier"]]
+                            item.update(symbol=meta["symbol"], price=meta["price"], currency=meta["currency"])
+                            item["name"] = item["name"] or meta["name"]
+        return sorted(instruments.values(), key=lambda item: item["identifier"])
+
+    def watch(self, user_id, identifier, remove=False):
+        identifier = identifier_value(identifier)
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if remove:
+                db.execute("DELETE FROM trading_watchlist WHERE user_id=? AND identifier=?", (user_id, identifier))
+            else:
+                if db.execute("SELECT COUNT(*) FROM trading_watchlist WHERE user_id=?", (user_id,)).fetchone()[0] >= 100:
+                    raise ValueError("Limite de 100 instruments ajoutés à la liste.")
+                db.execute("INSERT OR IGNORE INTO trading_watchlist VALUES (?,?)", (user_id, identifier))
+        return identifier
+
+    def snapshot(self, identifier, interval, refresh_after):
+        lock = self.locks[hash((identifier, interval)) % len(self.locks)]
+        with lock, closing(self.connect()) as db:
+            row = db.execute("SELECT * FROM trading_history WHERE identifier=? AND interval=?", (identifier, interval)).fetchone()
+            now = int(time.time())
+            if row and now - row["attempted_at"] < refresh_after:
+                return row
+            with db:
+                db.execute("INSERT INTO trading_history(identifier,interval,attempted_at) VALUES (?,?,?) "
+                           "ON CONFLICT(identifier,interval) DO UPDATE SET attempted_at=excluded.attempted_at",
+                           (identifier, interval, now))
+            try:
+                with self.provider_slots:
+                    symbol = self.resolve(identifier)
+                    market = self.fetch_market(symbol, interval, row["updated_at"] if row else None)
+                    bars, meta = extract_bars(market, interval)
+                if row and row["bars"] and interval == "1h":
+                    before = json.loads(row["metadata"])
+                    if (before["symbol"], before["currency"]) == (meta["symbol"], meta["currency"]):
+                        combined = {bar[0]: bar for bar in json.loads(row["bars"])}
+                        combined.update((bar[0], bar) for bar in bars)
+                        bars = sorted(combined.values(), key=lambda bar: bar[0])
+                with db:
+                    db.execute("UPDATE trading_history SET updated_at=?,metadata=?,bars=? WHERE identifier=? AND interval=?",
+                               (now, json.dumps(meta), json.dumps(bars, separators=(",", ":")), identifier, interval))
+            except Exception as error:
+                logging.info("Cotation %s (%s) : %s", identifier, interval, error)
+            return db.execute("SELECT * FROM trading_history WHERE identifier=? AND interval=?", (identifier, interval)).fetchone()
+
+    def history(self, user_id, identifier, period, include_extended=True):
+        identifier = identifier_value(identifier)
+        if period not in PERIODS:
+            raise ValueError("Période inconnue.")
+        item = next((item for item in self.instruments(user_id) if item["identifier"] == identifier), None)
+        if not item:
+            raise ValueError("Cet instrument ne figure pas dans votre liste.")
+        interval, days = PERIODS[period]
+        row = self.snapshot(identifier, interval, HOUR if interval == "1h" else 24*HOUR)
+        if not row["bars"]:
+            return {"identifier": identifier, "bars": [], "interval": interval}
+        bars = json.loads(row["bars"])
+        meta = json.loads(row["metadata"])
+        has_extended = interval == "1h" and any(bar[6] for bar in bars)
+        if not include_extended and has_extended:
+            bars = [bar for bar in bars if not bar[6]]
+        if not bars:
+            return {**meta, "identifier": identifier, "bars": [], "interval": interval, "hasExtended": has_extended}
+        latest = bars[-1][0]
+        if period == "1h":
+            bars = bars[-1:]
+        elif period == "1d":
+            try:
+                zone = ZoneInfo(meta["timezone"])
+            except (ValueError, ZoneInfoNotFoundError):
+                zone = ZoneInfo("UTC")
+            session = datetime.fromtimestamp(latest, zone).date()
+            bars = [bar for bar in bars[-48:] if datetime.fromtimestamp(bar[0], zone).date() == session]
+        elif days:
+            bars = [bar for bar in bars if bar[0] >= latest-days*86400]
+        return {**item, **meta, "name": item["name"] or meta["name"], "bars": bars, "interval": interval, "updatedAt": row["updated_at"],
+                "hasExtended": has_extended,
+                "stale": row["attempted_at"] > row["updated_at"]}
+
+    def run(self):
+        def refresh():
+            for interval, delay in (("1h", HOUR), ("1d", 24*HOUR)):
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    list(pool.map(lambda identifier: self.snapshot(identifier, interval, delay), sorted(ids)))
+
+        while True:
+            started = time.monotonic()
+            try:
+                with closing(self.connect()) as db:
+                    users = [row["id"] for row in db.execute("SELECT id FROM users ")]
+                ids = {item["identifier"] for user in users for item in self.instruments(user)}
+                refresh()
+            except Exception:
+                logging.exception("Actualisation de la liste de cotations")
+            time.sleep(max(1, HOUR - (time.monotonic()-started)))

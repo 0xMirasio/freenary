@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
 from paper import PAPER_SCHEMA, PaperService, compare_series, identifier_value, positive_number, migrate_paper
+from trading import SCHEMA as TRADING_SCHEMA, TradingService
 from variations import market_variations, pack_market_history
 
 ROOT = Path(__file__).resolve().parent
@@ -104,6 +105,7 @@ def init_state():
             );
         """)
         db.executescript(PAPER_SCHEMA)
+        db.executescript(TRADING_SCHEMA)
         migrate_paper(db)
         test_user = db.execute("SELECT id FROM users WHERE email='user'").fetchone()
         if not test_user:
@@ -122,10 +124,10 @@ def fetch_json(url):
         return json.load(response)
 
 
-def chart(symbol, range_name="2y", interval="1d", events="div"):
+def chart(symbol, range_name="2y", interval="1d", events="div", extended=False):
     url = (
         "https://query1.finance.yahoo.com/v8/finance/chart/" + quote(symbol, safe="")
-        + f"?range={range_name}&interval={interval}&includePrePost=false&events={events}"
+        + f"?range={range_name}&interval={interval}&includePrePost={str(extended).lower()}&events={events}"
     )
     payload = fetch_json(url)
     result = ((payload.get("chart") or {}).get("result") or [None])[0]
@@ -741,6 +743,26 @@ def paper_quote(identifier):
 
 paper_service = PaperService(db_connect, paper_quote)
 
+def trading_market(symbol, interval, updated_at):
+    if interval == "1h":
+        window = "5d" if updated_at and time.time()-updated_at < 4*86400 else "60d"
+        return chart(symbol, window, "1h", "", extended=True)
+    url = "https://query1.finance.yahoo.com/v8/finance/chart/" + quote(symbol, safe="")
+    url += f"?period1=0&period2={int(time.time())}&interval=1d&includePrePost=false"
+    result = ((fetch_json(url).get("chart") or {}).get("result") or [None])[0]
+    if not result:
+        raise ValueError("Historique journalier indisponible.")
+    return result
+
+
+trading_service = TradingService(
+    db_connect,
+    lambda text: parse_csv_text(DEFAULT_CSV.read_text(encoding="utf-8-sig") if text is None else text)[0],
+    lambda identifier: resolve_asset(clean_row({"identifier": identifier})).get("symbol") or identifier,
+    trading_market,
+)
+
+
 
 def paper_fx(currency):
     if currency not in ('EUR', 'USD'):
@@ -861,6 +883,21 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path in {"/api/trading", "/api/trading/history"}:
+            user = self.require_user()
+            if not user:
+                return
+            try:
+                if parsed.path == "/api/trading":
+                    return self.send_json(200, {"instruments": trading_service.instruments(user["id"])})
+                query = parse_qs(parsed.query)
+                return self.send_json(200, trading_service.history(user["id"],
+                                     query.get("identifier", [""])[0], query.get("period", ["1d"])[0],
+                                     query.get("extended", ["1"])[0] != "0"))
+            except ValueError as error:
+                return self.send_json(400, {"error": str(error)})
+            except Exception:
+                return self.send_json(500, {"error": "Historique momentanément indisponible."})
         if parsed.path in {"/api/virtual", "/api/virtual/quote", "/api/virtual/fx", "/api/comparison"}:
             user = self.require_user()
             if not user:
@@ -895,16 +932,27 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(200, build_portfolio(user["id"], force))
             except Exception as error:
                 return self.send_json(500, {"error": str(error)})
-        if parsed.path in {"/", "/index.html", "/virtuel.html", "/comparaison.html"} and not self.current_user():
+        if parsed.path in {"/", "/index.html", "/trading.html", "/virtuel.html", "/comparaison.html"} and not self.current_user():
             self.send_response(302)
             self.send_header("Location", "/auth.html")
             self.end_headers()
             return
+        if parsed.path == "/":
+            self.path = "/trading.html"
         super().do_GET()
 
     def do_POST(self):
         parsed = urlparse(self.path)
         try:
+            if parsed.path == "/api/trading/watchlist":
+                user = self.require_user()
+                if not user:
+                    return
+                data = self.json_body()
+                if not isinstance(data, dict):
+                    raise ValueError("Données invalides.")
+                identifier = trading_service.watch(user["id"], data.get("identifier"), data.get("remove") is True)
+                return self.send_json(200, {"identifier": identifier})
             if parsed.path == "/api/portfolio/trade":
                 user = self.require_user()
                 if not user:
@@ -1008,6 +1056,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 if __name__ == "__main__":
     init_state()
+    threading.Thread(target=trading_service.run, name="trading-refresh", daemon=True).start()
     server = ThreadingHTTPServer(("", PORT), Handler)
     print(f"Freenary is running at http://localhost:{PORT}")
     try:

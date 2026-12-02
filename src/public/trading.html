@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TradingView — Freenary</title>
+  <link rel="stylesheet" href="/styles.css?v=20261202-trading">
+  <link rel="stylesheet" href="/trading.css?v=20261202-trading">
+</head>
+<body class="trading-page">
+  <header class="topbar">
+    <a class="brand" href="/"><span class="brand-mark">F</span><span>freenary</span></a>
+    <nav aria-label="Navigation principale">
+      <a class="active" aria-current="page" href="/">TradingView</a>
+      <a href="/index.html">Réel</a><a href="/virtuel.html">Virtuel</a><a href="/comparaison.html">Comparaison</a>
+    </nav>
+    <div class="header-actions"><button class="avatar" id="tradingAccount" title="Se déconnecter">—</button></div>
+  </header>
+  <main>
+    <h1>TradingView</h1>
+    <div class="market-grid">
+      <section class="card market-chart" aria-labelledby="marketName">
+        <header class="market-header">
+          <div><h2 id="marketName">Sélectionnez un instrument</h2><p id="marketSymbol" class="muted"></p></div>
+          <div class="market-quote"><strong id="marketPrice"></strong><p id="marketTimestamp"></p></div>
+        </header>
+        <div class="market-controls">
+          <div id="marketPeriods" class="market-buttons" role="group" aria-label="Période du graphique">
+            <button type="button" data-period="1h">1H</button><button type="button" data-period="1d" aria-pressed="true">1D</button>
+            <button type="button" data-period="6m">6M</button><button type="button" data-period="1y">1Y</button>
+            <button type="button" data-period="all">All Time</button>
+          </div>
+          <div class="market-buttons" role="group" aria-label="Options du graphique">
+            <button type="button" id="marketStyle" aria-pressed="false">Courbe</button>
+            <button type="button" id="marketExtended" aria-pressed="true" hidden>Pré / post</button>
+            <button type="button" id="marketVolume" aria-pressed="true">Volumes</button>
+            <button type="button" id="marketZoomIn" aria-label="Zoom avant">+</button>
+            <button type="button" id="marketZoomOut" aria-label="Zoom arrière">−</button>
+            <button type="button" id="marketReset" title="Réinitialiser le zoom">↺</button>
+          </div>
+          <div class="market-buttons" role="group" aria-label="Mesure de rendement">
+            <button type="button" id="marketMeasure" aria-pressed="false">↔ Mesurer</button>
+            <label id="marketSideLabel" hidden><span class="market-visually-hidden">Sens de la position</span>
+              <select id="marketSide"><option value="long">Long</option><option value="short">Short</option></select>
+            </label>
+          </div>
+        </div>
+        <div id="marketMeasureResult" class="market-measure" role="status" hidden></div>
+        <div id="marketReadout" class="market-readout" aria-label="Données de la bougie"></div>
+        <div class="market-plot">
+          <canvas id="marketCanvas" tabindex="0" role="img" aria-label="Graphique du cours. Utilisez les flèches pour consulter les bougies."></canvas>
+          <p id="marketStatus" role="status">Chargement…</p>
+        </div>
+        <footer id="marketResolution"></footer>
+      </section>
+      <aside class="card market-watch" aria-labelledby="watchTitle">
+        <h2 id="watchTitle">Liste de suivi</h2>
+        <form id="watchForm">
+          <label for="watchIdentifier">Ajouter un instrument</label>
+          <div><input id="watchIdentifier" name="identifier" placeholder="ISIN ou ticker" maxlength="40" required>
+          <button type="submit" class="primary-button">Ajouter</button></div>
+        </form>
+        <p id="watchStatus" role="status"></p>
+        <ul id="marketWatch"></ul>
+      </aside>
+    </div>
+  </main>
+  <script type="module" src="/trading.js?v=20261202-trading"></script>
+</body>
+</html>
