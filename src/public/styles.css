@@ -87,3 +87,26 @@ table{min-width:1240px}th:nth-last-child(-n+7),td:nth-last-child(-n+7){text-alig
   .export-portfolio { font-size:11px; padding:7px; }
   .export-portfolio span { display:none; }
 }
+
+.portfolio-pages main {
+  width: 100%;
+  max-width: none;
+  padding: clamp(12px, 1.6vw, 24px) clamp(6px, 1.2vw, 18px) 36px;
+}
+.portfolio-pages .chart-wrap {
+  height: clamp(230px, calc(100dvh - 420px), 56dvh);
+}
+.portfolio-pages .paper-chart {
+  aspect-ratio: auto;
+  height: clamp(260px, calc(100dvh - 380px), 60dvh);
+  min-height: 0;
+  max-height: none;
+}
+@media (min-width: 1051px) {
+  .portfolio-pages .overview-grid { grid-template-columns: minmax(0, 1fr) clamp(360px, 30vw, 580px); }
+  .portfolio-pages .paper-layout { grid-template-columns: minmax(0, 1fr) clamp(320px, 30vw, 520px); }
+}
+@media (max-width: 700px) {
+  .portfolio-pages .chart-wrap { height: clamp(230px, 43dvh, 360px); }
+  .portfolio-pages .paper-chart { height: clamp(260px, 48dvh, 420px); }
+}

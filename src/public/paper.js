@@ -38,10 +38,25 @@ async function api(path, body, options = {}) {
   return result;
 }
 
+const chartInputs = new WeakMap();
+const chartResize = new ResizeObserver(entries => {
+  for (const {target} of entries) {
+    const input = chartInputs.get(target);
+    if (input) drawChart(target, input.series, input.lines);
+  }
+});
+
 function drawChart(svg, series, lines) {
-  const w=900,h=280,pad={l:66,r:24,t:26,b:40};
+  if (!chartInputs.has(svg)) chartResize.observe(svg);
+  chartInputs.set(svg, {series, lines});
+  const w = svg.clientWidth || 900;
+  const h = svg.clientHeight || 280;
+  const pad = {l: w < 450 ? 56 : 70, r: 18, t: 21, b: 28};
   svg.setAttribute('viewBox',`0 0 ${w} ${h}`);
-  if(!series.length) { svg.innerHTML='<text x="450" y="140" text-anchor="middle" fill="#777d79" font-size="14">Aucun historique commun disponible pour le moment</text>'; return; }
+  if (!series.length) {
+    svg.innerHTML = `<text x="${w/2}" y="${h/2}" text-anchor="middle" fill="#777d79" font-size="${w < 450 ? 11 : 14}">Aucun historique disponible pour le moment</text>`;
+    return;
+  }
   const values=series.flatMap(p=>lines.map(line=>p[line.key]));
   const min=Math.min(...values),max=Math.max(...values),spread=Math.max(max-min,lines.length>1?1:Math.abs(max)*.02,1);
   const lo=min-spread*.12,hi=max+spread*.12;
