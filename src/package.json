@@ -1,0 +1,11 @@
+{
+  "name": "freenary",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "python3 server.py",
+    "check": "python3 -m py_compile server.py paper.py variations.py scripts/fetch_icons.py && node --check public/app.js && node --check public/auth.js && node --check public/paper.js && node --check public/stats.js && node --check public/quotes.js && node --check public/positions.js && node --check public/comparison.js && node tests/test_stats.mjs && node tests/test_quotes.mjs && node tests/test_comparison.mjs && python3 -m json.tool package.json >/dev/null && python3 -m unittest discover -s tests -v",
+    "icons": "python3 scripts/fetch_icons.py"
+  }
+}

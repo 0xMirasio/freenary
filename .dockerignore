@@ -1,0 +1,6 @@
+.git
+**/__pycache__
+**/*.pyc
+src/state
+data/imports
+todo

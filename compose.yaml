@@ -1,0 +1,11 @@
+services:
+  freenary:
+    build:
+      context: .
+    container_name: freenary
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4173:4173"
+    volumes:
+      - ./data:/app/data
+      - ./src/state:/app/src/state

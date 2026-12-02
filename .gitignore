@@ -1,0 +1,6 @@
+src/state/
+data/imports/
+__pycache__/
+*.pyc
+src/public/icons/
+.env

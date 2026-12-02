@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#f5f5f2">
+  <title>Freenary — Mon patrimoine</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css?v=20261202-operation-history-v1">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="Freenary accueil"><span class="brand-mark">F</span><span>freenary</span></a>
+    <nav aria-label="Navigation principale"><a class="active" aria-current="page" href="/">Réel</a><a href="/virtuel.html">Virtuel</a><a href="/comparaison.html">Comparaison</a></nav>
+    <div class="header-actions"><span id="syncBadge" class="sync-badge"><i></i> Synchronisation</span><input id="csvInput" type="file" accept=".csv,text/csv" hidden><button class="import-button" id="importButton"><span>⇧</span> Importer</button><button class="icon-button" id="refreshButton" aria-label="Actualiser">↻</button><button class="avatar" id="accountButton" title="Se déconnecter">—</button></div>
+  </header>
+
+  <main>
+    <section class="page-heading">
+      <div><p class="eyebrow">PATRIMOINE FINANCIER</p><h1>Bonjour <span id="welcomeName"></span> <span>👋</span></h1><p class="muted">Voici comment évolue votre patrimoine aujourd’hui.</p></div>
+      <div class="update-time"><span id="sourceName">Source CSV · —</span><strong id="updatedAt">—</strong><button id="showIssues" class="issue-link" hidden></button></div>
+    </section>
+
+    <section id="overview" class="overview-grid">
+      <article class="card performance-card">
+        <div class="card-topline"><span class="card-label">VALEUR TOTALE</span><button class="more" aria-label="Options">•••</button></div>
+        <div class="hero-value" id="totalValue">—</div>
+        <div class="performance-line"><span id="rangeGain" class="gain-pill">—</span><span id="rangePercent" class="gain-percent">—</span><span class="period-label" id="periodLabel">sur 1 jour</span></div>
+        <div class="latent-summary"><span>Plus-value latente totale</span><strong id="latentGain">—</strong><small id="latentPercent">—</small></div>
+        <div class="chart-wrap"><svg id="mainChart" role="img" aria-label="Évolution du portefeuille"></svg><div id="chartTooltip" class="chart-tooltip" hidden></div></div>
+        <div class="range-tabs" id="rangeTabs" aria-label="Période">
+          <button data-range="1d" class="active">1J</button><button data-range="7d">7J</button><button data-range="1m">1M</button><button data-range="3m">3M</button><button data-range="6m">6M</button><button data-range="ytd">YTD</button><button data-range="1y">1A</button><button data-range="all">TOUT</button>
+        </div>
+        <div class="chart-actions"><button type="button" id="resetGraphButton" class="soft-button" disabled>RESET graph</button></div>
+      </article>
+
+      <article class="card allocation-card">
+        <div class="card-heading"><div><p class="eyebrow">RÉPARTITION</p><h2>Par enveloppe</h2></div><button class="open-link" id="openGroups">Voir tout <span>↗</span></button></div>
+        <div class="allocation-body"><div class="donut-wrap"><div id="groupDonut" class="donut"><div><strong id="donutTotal">—</strong><span>Total</span></div></div></div><div id="groupLegend" class="legend"></div></div>
+        <button class="allocation-cta" id="openGroupsBottom"><span>Explorer mes comptes</span><span>→</span></button>
+      </article>
+    </section>
+
+    <section id="positions" class="card positions-card">
+      <div class="card-heading"><div><p class="eyebrow">PORTEFEUILLE</p><h2>Mes investissements</h2></div><div class="position-tools"><label class="search"><span>⌕</span><input id="searchInput" type="search" placeholder="Rechercher un actif"></label><button type="button" id="groupToggle" class="soft-button" aria-pressed="false">Grouper par compte</button><label class="variation-control">Modifier la variation<select id="variationSelect" aria-label="Modifier la variation"><option value="1d">1J</option><option value="7d">7J</option><option value="1m">1M</option><option value="3m">3M</option><option value="1y">1Y</option><option value="all">All Time</option></select></label></div></div>
+      <div class="table-wrap"><table id="positionsTable"><thead><tr><th>Actif</th><th>Compte</th><th>Répartition</th><th>Parts</th><th>Prix actuel · devise de cotation</th><th>PRU</th><th><button class="sort-button" data-sort="value">Valeur <span>↕</span></button></th><th><button class="sort-button" data-sort="totalReturnPercent">Perf. totale <span>↕</span></button></th><th><button class="sort-button" data-sort="totalReturn">Gain total <span>↕</span></button></th><th>Actions</th><th><button class="sort-button" data-sort="variation"><span data-variation-label>Var. 1J</span> <span data-sort-arrow>↕</span></button></th></tr></thead><tbody id="assetRows"></tbody></table></div><p class="summary-explanation">Variation du cours appliquée aux parts actuelles, sans compter les achats, ventes ou corrections. 1J : dernière séance cotée ; le week-end, la variation de la dernière séance reste affichée.</p>
+    </section>
+
+    <section class="card trade-card real-trade-card"><p class="eyebrow">OPÉRATION RÉELLE</p><h2>Ajouter un achat</h2><form id="realTradeForm"><input type="hidden" name="side" value="buy"><label>Enveloppe<input name="group" maxlength="200" placeholder="PEA, CTO…" required></label><label>ISIN ou ticker<div class="quote-input"><input name="identifier" placeholder="AAPL, AIR.PA, FR…" maxlength="40" required><button id="realQuoteButton" type="button" class="soft-button">Cotation</button></div></label><label>Devise de cotation<select name="currency"><option value="EUR">Euro (EUR €)</option><option value="USD">Dollar américain (USD $)</option></select></label><div id="realFxFields" hidden><label>Taux de conversion · 1 USD = combien d’EUR ?<div class="quote-input"><input name="fxRate" type="number" min="0.00000001" max="1000000" step="any" disabled><button id="realFxButton" type="button" class="soft-button">Taux actuel</button></div></label></div><div class="form-pair"><label>Nombre d’actions<input name="shares" type="number" min="0.00000001" max="1000000000" step="any" required></label><label><span id="realPriceLabel">Prix d’achat par action (€)</span><input name="price" type="number" min="0.00000001" max="1000000000" step="any" required></label></div><p id="realTradeTotal" class="form-help" aria-live="polite"></p><p id="realQuoteStatus" class="form-help" aria-live="polite">Saisissez un ISIN ou un ticker pour charger la cotation.</p><button id="realTradeSubmit" class="primary-button" type="submit">Enregistrer l’achat</button></form></section>
+
+    <section class="lower-grid">
+      <article class="card sector-card"><div class="card-heading"><div><p class="eyebrow">DIVERSIFICATION</p><h2>Répartition sectorielle</h2></div></div><div class="sector-body"><div id="sectorDonut" class="donut sector-donut"><div><strong id="sectorCount">—</strong><span>secteurs</span></div></div><div id="sectorLegend" class="legend"></div></div></article>
+      <article id="dividends" class="card dividends-card"><div class="card-heading"><div><p class="eyebrow">REVENUS PASSIFS</p><h2>Dividendes à venir</h2></div><span class="year-pill" id="dividendPeriod">12 mois</span></div><div class="dividend-total"><span>Revenus identifiés sur 12 mois</span><strong id="dividendTotal">—</strong></div><div id="dividendList" class="dividend-list"></div></article>
+    </section>
+    <section id="performanceSummary" class="card performance-summary" aria-label="Bilan des plus et moins-values par enveloppe"></section>
+    <section class="card paper-table-card operation-history-card"><div class="card-heading"><div><p class="eyebrow">JOURNAL</p><h2>Historique des opérations réelles</h2></div></div><div class="table-wrap"><table><thead><tr><th>Date</th><th>Opération</th><th>Actif / enveloppe</th><th>Quantité</th><th>Prix d’achat / vente</th><th>Montant</th></tr></thead><tbody id="realTradeHistory"></tbody></table></div><nav id="realTradePages" class="history-pagination" aria-label="Pages de l’historique réel"></nav></section>
+  </main>
+
+  <dialog id="groupDialog" class="group-dialog"><div class="dialog-shell"><header><div><p class="eyebrow" id="dialogEyebrow">DÉTAIL DES COMPTES</p><h2 id="dialogTitle">Vos enveloppes d’investissement</h2><p class="muted" id="dialogSubtitle">Cliquez sur un compte pour ouvrir son tableau de bord.</p></div><button id="closeDialog" class="dialog-close" aria-label="Fermer">×</button></header><div id="dialogGroups" class="dialog-groups"></div></div></dialog>
+  <dialog id="importDialog" class="group-dialog import-dialog"><div class="dialog-shell"><header><div><p class="eyebrow">RÉSULTAT DE L’IMPORT</p><h2 id="importTitle">Portefeuille mis à jour</h2><p class="muted" id="importSummary"></p></div><button id="closeImportDialog" class="dialog-close" aria-label="Fermer">×</button></header><div id="importIssues" class="import-issues"></div></div></dialog>
+  <dialog id="realSellDialog" class="group-dialog position-dialog"><div class="dialog-shell"><header><div><p class="eyebrow">VENTE DE LA POSITION</p><h2 id="realSellTitle">Vendre</h2><p id="realSellInfo" class="summary-explanation"></p></div><button id="closeRealSell" class="dialog-close" aria-label="Fermer">×</button></header><form id="realSellForm"><label>Quantité à vendre<select name="mode"><option value="all">Tout vendre</option><option value="partial">Vendre une partie</option></select></label><label id="realSellSharesField" hidden>Nombre d’actions<input name="shares" type="number" min="0.00000001" step="any" disabled></label><label>Devise de vente<select name="currency"><option value="EUR">Euro (EUR €)</option><option value="USD">Dollar américain (USD $)</option></select></label><label><span id="realSellPriceLabel">Prix de vente par action (€)</span><input name="price" type="number" min="0" step="any" required></label><div id="realSellFxFields" hidden><label>Taux de conversion · 1 USD = combien d’EUR ?<div class="quote-input"><input name="fxRate" type="number" min="0.00000001" step="any" disabled><button id="realSellFxButton" type="button" class="soft-button">Taux actuel</button></div></label></div><p id="realSellPreview" class="summary-explanation" aria-live="polite"></p><p id="realSellError" class="negative" role="alert"></p><div class="position-dialog-actions"><button id="cancelRealSell" type="button" class="soft-button">Annuler</button><button id="confirmRealSell" type="submit" class="primary-button">Confirmer la vente</button></div></form></div></dialog>
+  <div id="toast" class="toast" role="status"></div>
+  <script type="module" src="/app.js?v=20261202-operation-history-v1"></script>
+</body>
+</html>

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#f5f5f2">
+  <title>Connexion — Freenary</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="auth-page">
+  <main class="auth-layout">
+    <section class="auth-story">
+      <a class="brand auth-brand" href="#"><span class="brand-mark">F</span><span>freenary</span></a>
+      <div class="auth-copy"><p class="eyebrow">VOTRE PATRIMOINE, EN CLAIR</p><h1>Une seule vue.<br><em>Tous vos investissements.</em></h1><p>Suivez vos comptes, vos performances et vos prochains revenus depuis vos propres fichiers CSV.</p></div>
+      <div class="auth-preview"><div class="preview-head"><span>Aperçu du patrimoine</span><span class="mini-live">● EN DIRECT</span></div><strong>42 860 €</strong><span class="preview-gain">↗ +12,4 % cette année</span><svg viewBox="0 0 480 105" aria-hidden="true"><defs><linearGradient id="authArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eaa65b" stop-opacity=".35"/><stop offset="1" stop-color="#eaa65b" stop-opacity="0"/></linearGradient></defs><path d="M0 86 C45 79 58 88 91 72 S145 74 179 54 S241 61 272 36 S330 49 361 25 S423 31 480 5 L480 105 L0 105Z" fill="url(#authArea)"/><path d="M0 86 C45 79 58 88 91 72 S145 74 179 54 S241 61 272 36 S330 49 361 25 S423 31 480 5" fill="none" stroke="#eaa65b" stroke-width="2"/></svg></div>
+    </section>
+    <section class="auth-panel">
+      <div class="auth-box">
+        <div class="auth-tabs"><button class="active" data-mode="login">Connexion</button><button data-mode="register">Créer un compte</button></div>
+        <div class="auth-heading"><h2 id="authTitle">Ravi de vous revoir</h2><p id="authSubtitle">Connectez-vous pour accéder à votre patrimoine.</p></div>
+        <form id="authForm">
+          <label>Adresse e-mail<input name="email" type="text" inputmode="email" autocomplete="username" placeholder="vous@exemple.fr" required></label>
+          <label>Mot de passe<input name="password" type="password" autocomplete="current-password" placeholder="Votre mot de passe" required></label>
+          <p id="authError" class="auth-error" role="alert"></p>
+          <button class="auth-submit" type="submit"><span id="submitLabel">Se connecter</span><span>→</span></button>
+        </form>
+        <p class="demo-account">Compte de démonstration : <strong>user</strong> / <strong>user</strong></p>
+      </div>
+    </section>
+  </main>
+  <script src="/auth.js"></script>
+</body>
+</html>

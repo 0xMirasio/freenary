@@ -1,0 +1,1016 @@
+#!/usr/bin/env python3
+import csv
+import calendar
+import hashlib
+import hmac
+import http.cookiejar
+import io
+import json
+import math
+import os
+import secrets
+import sqlite3
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from http.cookies import SimpleCookie
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
+from paper import PAPER_SCHEMA, PaperService, compare_series, identifier_value, positive_number, migrate_paper
+from variations import market_variations, pack_market_history
+
+ROOT = Path(__file__).resolve().parent
+PUBLIC = ROOT / "public"
+DATA = ROOT.parent / "data"
+DEFAULT_CSV = DATA / "demo.csv"
+DIVIDENDS_CSV = DATA / "dividends.csv"
+IMPORTS = DATA / "imports"
+STATE = ROOT / "state"
+DB_PATH = STATE / "freenary.sqlite3"
+PORT = int(os.environ.get("PORT", "4173"))
+SESSION_COOKIE = "freenary_session"
+SESSION_SECONDS = 30 * 24 * 60 * 60
+MAX_UPLOAD = 2 * 1024 * 1024
+CACHE_SECONDS = 30 * 60
+CACHE = {}
+CACHE_LOCK = threading.Lock()
+HISTORY_LOCKS = {}
+RESOLUTION_CACHE = {}
+ALPHA_VANTAGE_KEY = os.environ.get("ALPHA_VANTAGE_API_KEY", "").strip()
+YAHOO_JAR = http.cookiejar.CookieJar()
+YAHOO_OPENER = build_opener(HTTPCookieProcessor(YAHOO_JAR))
+YAHOO_CRUMB = None
+YAHOO_LOCK = threading.Lock()
+
+SYMBOL_OVERRIDES = {
+    "YDX": "NBIS", "2DG": "2DG.F", "X1B": "X1B.F", "PNG": "PNG.V",
+    "QS0004033864": "0P0000XO1E.F", "QS0004034789": "0P0001CW7D.F",
+    "QS0004036743": "0P0001KBQZ.F", "QS0004038475": "0P0001QJZ5.F",
+}
+NAME_OVERRIDES = {"FY0000122549": "Actionnariat Naval Group"}
+ICON_DOMAINS = {
+    "FR0011871110": "amundietf.fr", "YDX": "nebius.com", "2DG": "sivers-semiconductors.com",
+    "X1B": "haffner-energy.com", "MRVL": "marvell.com", "PNG": "krakenrobotics.com",
+    "AVGO": "broadcom.com", "AAOI": "ao-inc.com", "IE000U9J8HX9": "am.jpmorgan.com",
+    "IE000T8QD852": "yieldmaxetfs.com", "IE00BMC38736": "vaneck.com",
+    "FY0000122549": "natixis.com",
+}
+
+
+def db_connect():
+    connection = sqlite3.connect(DB_PATH, timeout=10)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def init_state():
+    STATE.mkdir(parents=True, exist_ok=True)
+    IMPORTS.mkdir(parents=True, exist_ok=True)
+    with db_connect() as db:
+        db.executescript("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL,
+                salt BLOB NOT NULL, password_hash BLOB NOT NULL, created_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS sessions (
+                token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id)
+            );
+            CREATE TABLE IF NOT EXISTS portfolios (
+                user_id INTEGER PRIMARY KEY, csv_text TEXT NOT NULL,
+                filename TEXT NOT NULL, updated_at INTEGER NOT NULL,
+                FOREIGN KEY(user_id) REFERENCES users(id)
+            );
+            CREATE TABLE IF NOT EXISTS portfolio_snapshots (
+                user_id INTEGER NOT NULL, recorded_at INTEGER NOT NULL,
+                value REAL NOT NULL, PRIMARY KEY(user_id, recorded_at),
+                FOREIGN KEY(user_id) REFERENCES users(id)
+            );
+            CREATE TABLE IF NOT EXISTS asset_snapshots (
+                user_id INTEGER NOT NULL, asset_key TEXT NOT NULL,
+                recorded_at INTEGER NOT NULL, value REAL NOT NULL,
+                PRIMARY KEY(user_id, asset_key, recorded_at),
+                FOREIGN KEY(user_id) REFERENCES users(id)
+            );
+            CREATE TABLE IF NOT EXISTS real_trades (
+                id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+                identifier TEXT NOT NULL, name TEXT NOT NULL, group_name TEXT NOT NULL,
+                side TEXT NOT NULL, shares REAL NOT NULL, price REAL NOT NULL,
+                currency TEXT NOT NULL DEFAULT 'EUR', original_price REAL NOT NULL,
+                fx_rate REAL NOT NULL DEFAULT 1, recorded_at INTEGER NOT NULL
+            );
+        """)
+        db.executescript(PAPER_SCHEMA)
+        migrate_paper(db)
+        test_user = db.execute("SELECT id FROM users WHERE email='user'").fetchone()
+        if not test_user:
+            salt = secrets.token_bytes(16)
+            db.execute("INSERT INTO users(name,email,salt,password_hash,created_at) VALUES(?,?,?,?,?)",
+                       ("Test", "user", salt, password_digest("user", salt), int(time.time())))
+
+
+def password_digest(password, salt):
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 310_000)
+
+
+def fetch_json(url):
+    request = Request(url, headers={"User-Agent": "Mozilla/5.0 Freenary/2.0", "Accept": "application/json"})
+    with urlopen(request, timeout=8) as response:
+        return json.load(response)
+
+
+def chart(symbol, range_name="2y", interval="1d", events="div"):
+    url = (
+        "https://query1.finance.yahoo.com/v8/finance/chart/" + quote(symbol, safe="")
+        + f"?range={range_name}&interval={interval}&includePrePost=false&events={events}"
+    )
+    payload = fetch_json(url)
+    result = ((payload.get("chart") or {}).get("result") or [None])[0]
+    if not result:
+        error = (payload.get("chart") or {}).get("error") or {}
+        raise RuntimeError(error.get("description") or f"aucune cotation pour {symbol}")
+    return result
+
+
+def yahoo_search(identifier):
+    url = "https://query1.finance.yahoo.com/v1/finance/search?q=" + quote(identifier) + "&quotesCount=8&newsCount=0"
+    quotes = fetch_json(url).get("quotes") or []
+    return [item for item in quotes if item.get("symbol") and item.get("quoteType") in {"EQUITY", "ETF", "MUTUALFUND"}]
+
+
+def yahoo_summary(symbol, modules):
+    global YAHOO_CRUMB
+    if not YAHOO_CRUMB:
+        with YAHOO_LOCK:
+            if not YAHOO_CRUMB:
+                request = Request("https://query1.finance.yahoo.com/v1/test/getcrumb", headers={"User-Agent": "Mozilla/5.0"})
+                with YAHOO_OPENER.open(request, timeout=8) as response:
+                    YAHOO_CRUMB = response.read().decode().strip()
+    url = ("https://query1.finance.yahoo.com/v10/finance/quoteSummary/" + quote(symbol, safe="")
+           + "?modules=" + quote(modules) + "&crumb=" + quote(YAHOO_CRUMB))
+    request = Request(url, headers={"User-Agent": "Mozilla/5.0 Freenary/2.0", "Accept": "application/json"})
+    with YAHOO_OPENER.open(request, timeout=8) as response:
+        payload = json.load(response)
+    return ((payload.get("quoteSummary") or {}).get("result") or [{}])[0]
+
+
+def future_dividend(identifier, symbol, market):
+    now = int(time.time())
+    today = datetime.now().date().isoformat()
+    if DIVIDENDS_CSV.exists():
+        try:
+            with DIVIDENDS_CSV.open(encoding="utf-8-sig", newline="") as stream:
+                rows = [row for row in csv.DictReader(stream, delimiter=";")
+                        if row.get("identifier") == identifier and row.get("payment_date", "") >= today]
+            if rows:
+                item = sorted(rows, key=lambda row: row["payment_date"])[0]
+                return {"date": item["payment_date"], "amount": float(item["amount"]),
+                        "currency": item["currency"], "source": item["source_name"],
+                        "sourceUrl": item["source_url"]}
+        except (OSError, ValueError, KeyError):
+            pass
+    if ALPHA_VANTAGE_KEY and symbol and not symbol.startswith("0P"):
+        try:
+            url = ("https://www.alphavantage.co/query?function=DIVIDENDS&symbol=" + quote(symbol)
+                   + "&apikey=" + quote(ALPHA_VANTAGE_KEY))
+            rows = fetch_json(url).get("data") or []
+            future = []
+            for row in rows:
+                date = row.get("payment_date") or row.get("ex_dividend_date")
+                if date and date >= datetime.now().date().isoformat():
+                    future.append(row)
+            if future:
+                item = sorted(future, key=lambda row: row.get("payment_date") or row.get("ex_dividend_date"))[0]
+                return {"date": item.get("payment_date") or item.get("ex_dividend_date"),
+                        "amount": float(item.get("amount") or 0), "currency": None,
+                        "source": "Alpha Vantage", "sourceUrl": "https://www.alphavantage.co/documentation/"}
+        except Exception:
+            pass
+    return None
+
+
+def lei_name(lei):
+    if not lei or lei.upper() == "NONE":
+        return None
+    try:
+        payload = fetch_json("https://api.gleif.org/api/v1/lei-records/" + quote(lei))
+        entity = (((payload.get("data") or {}).get("attributes") or {}).get("entity") or {})
+        return ((entity.get("legalName") or {}).get("name"))
+    except Exception:
+        return None
+
+
+def clean_row(raw):
+    row = {str(key or "").strip().lower(): str(value or "").strip() for key, value in raw.items() if key}
+    identifier = row.get("isin") or row.get("indicatif") or row.get("identifier") or ""
+    return {
+        "identifier": identifier.strip(),
+        "group": (row.get("groups_name") or row.get("group_name") or row.get("group") or "").strip(),
+        "shares": (row.get("total_share") or row.get("share") or row.get("shares") or "").strip(),
+        "pru": row.get("pru", "").strip(), "lei": row.get("lei", "").strip(),
+        "symbol": row.get("symbol", "").strip(), "name": row.get("name", "").strip(),
+        "sector": row.get("sector", "").strip(), "currency": row.get("currency", "").strip(),
+        "current_price": row.get("current_price", "").strip(), "icon_domain": row.get("icon_domain", "").strip(),
+        "dividends_ratio": row.get("dividends_ratio", "").strip(),
+        "dividends_payout_per_share": row.get("dividends_payout_per_share", "").strip(),
+    }
+
+
+def parse_csv_text(text):
+    sample = text.lstrip("\ufeff")
+    try:
+        dialect = csv.Sniffer().sniff(sample[:4096], delimiters=";,\t")
+    except csv.Error:
+        dialect = csv.excel
+        dialect.delimiter = ";"
+    rows = [clean_row(row) for row in csv.DictReader(io.StringIO(sample), dialect=dialect)]
+    errors = []
+    for index, row in enumerate(rows, 2):
+        if not row["identifier"]:
+            errors.append(f"ligne {index}: identifiant ISIN/ticker manquant")
+        if not row["group"]:
+            errors.append(f"ligne {index}: groups_name manquant")
+        try:
+            if float(row["shares"].replace(",", ".")) < 0:
+                raise ValueError
+        except ValueError:
+            errors.append(f"ligne {index}: quantité invalide ({row['shares'] or 'vide'})")
+        if row["identifier"] != "LIQUIDITY_EURO" and not row["pru"]:
+            errors.append(f"ligne {index}: PRU manquant")
+        ratio, payout = row["dividends_ratio"], row["dividends_payout_per_share"]
+        if bool(ratio) != bool(payout):
+            errors.append(f"ligne {index}: dividends_ratio et dividends_payout_per_share doivent être renseignés ensemble")
+        if ratio and payout:
+            try:
+                parsed_ratio = int(ratio)
+                parsed_payout, _ = parse_money(payout)
+                if parsed_ratio == 0 and parsed_payout == 0:
+                    continue
+                if str(parsed_ratio) != ratio or not 1 <= parsed_ratio <= 12:
+                    raise ValueError
+                if parsed_payout <= 0:
+                    raise ValueError
+            except ValueError:
+                errors.append(f"ligne {index}: estimation de dividende invalide (ratio entier de 1 à 12 et montant positif requis)")
+    if not rows:
+        errors.append("le fichier ne contient aucune position")
+    return rows, errors
+
+
+def read_rows(path):
+    rows, errors = parse_csv_text(path.read_text(encoding="utf-8-sig"))
+    if errors:
+        raise ValueError("; ".join(errors))
+    return rows
+
+
+def parse_money(raw):
+    raw = str(raw or "0")
+    if raw.upper() == "NONE":
+        return 0.0, "EUR"
+    chars = "".join(char for char in raw if char.isdigit() or char in ",.-")
+    value = float(chars.replace(",", ".") or 0)
+    currency = "USD" if "$" in raw else "GBP" if "£" in raw else "SEK" if "KR" in raw.upper() else "EUR"
+    return value, currency
+
+
+def add_months(date, months):
+    month_index = date.year * 12 + date.month - 1 + months
+    year, month = divmod(month_index, 12)
+    month += 1
+    return date.replace(year=year, month=month, day=min(date.day, calendar.monthrange(year, month)[1]))
+
+
+def estimated_dividends(row, after=None, count=None):
+    """Build the next twelve months from explicit CSV assumptions, never market facts."""
+    if not row["dividends_ratio"] or not row["dividends_payout_per_share"]:
+        return []
+    ratio = int(row["dividends_ratio"])
+    amount, currency = parse_money(row["dividends_payout_per_share"])
+    if ratio == 0 and amount == 0:
+        return []
+    today = datetime.now().date()
+    if after:
+        anchor = datetime.fromisoformat(after).date()
+        wanted = ratio - 1 if count is None else count
+        dates = [add_months(anchor, max(1, round(index * 12 / ratio))) for index in range(1, wanted + 1)]
+        return [{"date": date.isoformat(), "amount": amount, "currency": currency,
+                 "source": f"Estimation CSV ({ratio}/an)", "sourceUrl": None, "estimated": True}
+                for date in dates]
+    candidates = []
+    for year in (today.year, today.year + 1, today.year + 2):
+        for payment_index in range(1, ratio + 1):
+            month = max(1, min(12, round(payment_index * 12 / ratio)))
+            day = calendar.monthrange(year, month)[1]
+            date = datetime(year, month, day).date()
+            if date >= today:
+                candidates.append(date)
+    return [{"date": date.isoformat(), "amount": amount, "currency": currency,
+             "source": f"Estimation CSV ({ratio}/an)", "sourceUrl": None, "estimated": True}
+            for date in sorted(set(candidates))[:ratio]]
+
+
+def infer_sector(name, supplied=""):
+    if supplied:
+        return supplied
+    value = name.lower()
+    if any(word in value for word in ("semiconductor", "nasdaq", "tech", "marvell", "broadcom", "opto")):
+        return "Technologie"
+    if any(word in value for word in ("energy", "énergie")):
+        return "Énergie"
+    if any(word in value for word in ("monétaire", "liquid")):
+        return "Liquidités"
+    if any(word in value for word in ("emploi", "solidaire")):
+        return "Économie sociale"
+    return "Diversifié"
+
+
+def resolve_asset(row):
+    identifier = row["identifier"]
+    if identifier == "LIQUIDITY_EURO":
+        return {"symbol": "EUR", "name": "Liquidités", "sector": "Liquidités"}
+    if row["symbol"] and row["name"]:
+        return {"symbol": row["symbol"], "name": row["name"], "sector": infer_sector(row["name"], row["sector"])}
+    key = (identifier, row["lei"], row["symbol"])
+    if key in RESOLUTION_CACHE:
+        cached = RESOLUTION_CACHE[key]
+        return {**cached, "name": row["name"] or cached["name"],
+                "sector": row["sector"] or cached["sector"]}
+    symbol = row["symbol"] or SYMBOL_OVERRIDES.get(identifier)
+    match = None
+    try:
+        query = symbol or identifier
+        results = yahoo_search(query)
+        if results:
+            match = next((item for item in results if item["symbol"].upper() == query.upper()), results[0])
+            symbol = symbol or match["symbol"]
+    except Exception:
+        pass
+    name = (match or {}).get("longname") or (match or {}).get("shortname")
+    name = name or lei_name(row["lei"]) or NAME_OVERRIDES.get(identifier) or identifier
+    result = {"symbol": symbol, "name": name,
+              "sector": infer_sector(name, (match or {}).get("sector", ""))}
+    RESOLUTION_CACHE[key] = result
+    return {**result, "name": row["name"] or result["name"],
+            "sector": row["sector"] or result["sector"]}
+
+
+def fetch_asset_market(args):
+    row, index = args
+    resolved = resolve_asset(row)
+    fallback, fallback_currency = parse_money(row["current_price"]) if row["current_price"] else (None, parse_money(row["pru"])[1])
+    market, issue = None, None
+    if resolved["symbol"] and resolved["symbol"] != "EUR":
+        try:
+            market = chart(resolved["symbol"])
+        except Exception as error:
+            issue = f"cotation indisponible pour {resolved['symbol']}: {error}"
+    elif row["identifier"] != "LIQUIDITY_EURO":
+        issue = "symbole de marché ou valeur liquidative publique manquant"
+    dividend = future_dividend(row["identifier"], resolved["symbol"], market)
+    return {"row": row, "index": index, "resolved": resolved, "market": market,
+            "fallback": fallback, "fallbackCurrency": row["currency"] or fallback_currency,
+            "issue": issue, "futureDividend": dividend}
+
+
+def fx_rates(currencies):
+    rates = {"EUR": 1.0}
+
+    def one(currency):
+        lookup = "GBP" if currency == "GBp" else currency
+        factor = 0.01 if currency == "GBp" else 1.0
+        try:
+            result = chart(f"{lookup}EUR=X", "5d", "1d", "")
+            return currency, float((result.get("meta") or {}).get("regularMarketPrice")) * factor
+        except Exception:
+            return currency, {"USD": .86, "GBP": 1.15, "GBp": .0115, "CAD": .62, "SEK": .091, "CHF": 1.07}.get(currency, 1.0)
+
+    wanted = sorted(set(currencies) - {"EUR", ""})
+    with ThreadPoolExecutor(max_workers=max(1, len(wanted))) as pool:
+        for currency, rate in pool.map(one, wanted):
+            rates[currency] = rate
+    return rates
+
+
+def ensure_icon(identifier, symbol, domain):
+    target = PUBLIC / "icons" / f"{identifier}.png"
+    if target.exists():
+        return True
+    (PUBLIC / "icons").mkdir(parents=True, exist_ok=True)
+    urls = []
+    if symbol and symbol not in {"—", "EUR"}:
+        urls.append("https://financialmodelingprep.com/image-stock/" + quote(symbol, safe="") + ".png")
+    if domain:
+        urls.append("https://www.google.com/s2/favicons?domain_url=https%3A%2F%2Fwww." + quote(domain) + "&sz=128")
+    for url in urls:
+        try:
+            request = Request(url, headers={"User-Agent": "Mozilla/5.0 Freenary/2.0"})
+            with urlopen(request, timeout=8) as response:
+                data = response.read()
+            if len(data) >= 100:
+                target.write_bytes(data)
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def finish_asset(item, rates):
+    row, index, resolved, market = item["row"], item["index"], item["resolved"], item["market"]
+    is_cash = row["identifier"] == "LIQUIDITY_EURO"
+    meta = (market or {}).get("meta") or {}
+    currency = "EUR" if is_cash else meta.get("currency") or item["fallbackCurrency"]
+    market_price = meta.get("regularMarketPrice")
+    price = 1.0 if is_cash else float(market_price) if market_price is not None else item["fallback"]
+    shares = float(row["shares"].replace(",", "."))
+    rate = rates.get(currency, 1.0)
+    usd_rate = rates.get("USD", .86) or .86
+    pru, pru_currency = parse_money(row["pru"])
+    pru_eur = None if is_cash else pru * rates.get(pru_currency, 1.0)
+    pru_usd = None if pru_eur is None else pru_eur / usd_rate
+    price_eur = price * rate if price is not None else None
+    price_usd = price_eur / usd_rate if price_eur is not None else None
+    cost = shares if is_cash else shares * pru_eur
+    value = shares * price * rate if price is not None else None
+    total_return = value - cost if value is not None else None
+    total_return_percent = total_return / cost * 100 if total_return is not None and cost else None
+    events = (((market or {}).get("events") or {}).get("dividends") or {}).values()
+    automatic_dividend = item.get("futureDividend")
+    if automatic_dividend:
+        # A provider often exposes only the next declared payment. Complete the remaining
+        # annual cadence from the CSV, anchored after that known payment.
+        upcoming = [automatic_dividend] + estimated_dividends(row, after=automatic_dividend["date"])
+    else:
+        upcoming = estimated_dividends(row)
+    upcoming = [{**event, "amountPerShare": event["amount"] * rates.get(event.get("currency") or currency, 1.0)}
+                for event in upcoming]
+    first_dividend = upcoming[0] if upcoming else None
+    icon_domain = row["icon_domain"] or ICON_DOMAINS.get(row["identifier"], "")
+    icon_available = False if is_cash else ensure_icon(row["identifier"], resolved["symbol"], icon_domain)
+    return {
+        "id": row["identifier"], "group": row["group"], "shares": shares,
+        "assetKey": row["group"] + "|" + row["identifier"],
+        "symbol": resolved["symbol"] or "—", "name": resolved["name"], "sector": resolved["sector"],
+        "currency": currency, "price": price, "fx": rate,
+        "priceEur": price_eur, "priceUsd": price_usd,
+        "value": value, "cost": cost,
+        "totalReturn": total_return, "totalReturnPercent": total_return_percent,
+        "pru": pru, "pruCurrency": pru_currency, "pruDisplay": "—" if is_cash else row["pru"],
+        "pruEur": pru_eur, "pruUsd": pru_usd,
+        "pruQuote": (pru if pru_currency==currency else pru_eur/rate) if not is_cash and rate else None,
+        "pruQuoteCurrency": currency, "pruQuoteConverted": not is_cash and pru_currency!=currency,
+        "icon": f"/icons/{row['identifier']}.png", "iconDomain": icon_domain, "iconAvailable": icon_available,
+        "dividendPerShare": first_dividend["amountPerShare"] if first_dividend else 0,
+        "nextDividendDate": first_dividend["date"] if first_dividend else "-",
+        "dividendSource": first_dividend["source"] if first_dividend else None,
+        "dividendSourceUrl": first_dividend.get("sourceUrl") if first_dividend else None,
+        "upcomingDividends": upcoming,
+        "dividends": [{"date": event["date"] * 1000, "amount": event["amount"]} for event in events],
+        "isCash": is_cash, "live": bool(market), "issue": item["issue"],
+    }
+
+
+def source_for(user_id):
+    imported = IMPORTS / f"user_{user_id}.csv"
+    with db_connect() as db:
+        saved = db.execute("SELECT csv_text FROM portfolios WHERE user_id=?", (user_id,)).fetchone()
+    if saved:
+        text = saved["csv_text"]
+        if not imported.exists() or imported.read_text(encoding="utf-8") != text:
+            temporary = imported.with_suffix(".tmp")
+            temporary.write_text(text, encoding="utf-8", newline="")
+            temporary.replace(imported)
+        return imported
+    with db_connect() as db:
+        user = db.execute("SELECT email FROM users WHERE id=?", (user_id,)).fetchone()
+    return DEFAULT_CSV if user and user["email"] == "user" else None
+
+
+def save_import(user_id, text, filename):
+    """Replace current holdings while keeping every historical snapshot."""
+    target = IMPORTS / f"user_{user_id}.csv"
+    temporary = target.with_suffix(".tmp")
+    temporary.write_text(text, encoding="utf-8", newline="")
+    temporary.replace(target)
+    with db_connect() as db:
+        db.execute("INSERT INTO portfolios(user_id,csv_text,filename,updated_at) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET csv_text=excluded.csv_text,filename=excluded.filename,updated_at=excluded.updated_at",
+                   (user_id, text, filename[:200], int(time.time())))
+    return target
+
+
+def real_trade(user_id, data):
+    identifier = str(data.get("identifier") or "").strip().upper()
+    if identifier == "LIQUIDITY_EURO" or not identifier or len(identifier) > 40 or not all(c.isascii() and (c.isalnum() or c in ".^=-") for c in identifier):
+        raise ValueError("Indiquez un ticker ou un ISIN valide.")
+    group = str(data.get("group") or "").strip()[:200]
+    side = data.get("side")
+    if not group or side not in ("buy", "sell"):
+        raise ValueError("Indiquez une enveloppe et un achat ou une vente.")
+    shares = float(str(data.get("shares") or "").replace(",", "."))
+    original_price = float(str(data.get("price", "")).replace(",", "."))
+    currency = data.get("currency", "EUR")
+    rate = float(str(data.get("fxRate") or "").replace(",", ".")) if currency == "USD" else 1.0
+    if currency not in ("EUR", "USD") or not math.isfinite(shares) or shares <= 0 or shares > 1e9:
+        raise ValueError("Quantité ou devise invalide.")
+    if not math.isfinite(original_price) or original_price < 0 or (side == "buy" and original_price == 0) or original_price > 1e9:
+        raise ValueError("Prix par action invalide.")
+    if not math.isfinite(rate) or rate <= 0 or rate > 1e6:
+        raise ValueError("Taux USD vers EUR invalide.")
+    price_eur = original_price * rate
+    if price_eur * shares > 1e12:
+        raise ValueError("Montant de l’opération trop élevé.")
+    with portfolio_lock(user_id):
+        source = source_for(user_id)
+        source_name = source.name if source else "portfolio.csv"
+        text = source.read_text(encoding="utf-8-sig") if source else "ISIN;groups_name;total_share;PRU;name;currency\n"
+        try:
+            dialect = csv.Sniffer().sniff(text[:4096], delimiters=";,\t")
+        except csv.Error:
+            dialect = csv.excel
+            dialect.delimiter = ";"
+        reader = csv.DictReader(io.StringIO(text), dialect=dialect)
+        fieldnames = list(reader.fieldnames or [])
+        records = list(reader)
+        def norm(row):
+            return {str(k or "").strip().lower(): str(v or "").strip() for k,v in row.items()}
+        matches = [r for r in records if (norm(r).get("isin") or norm(r).get("indicatif") or norm(r).get("identifier") or "").upper() == identifier
+                   and (norm(r).get("groups_name") or norm(r).get("group_name") or norm(r).get("group") or "") == group]
+        current_shares = sum(float((norm(r).get("total_share") or norm(r).get("share") or norm(r).get("shares") or "0").replace(",", ".") or 0) for r in matches)
+        if side == "sell":
+            if data.get("confirmed") is not True:
+                raise ValueError("Veuillez confirmer la vente.")
+            sell_all = data.get("sellAll") is True
+            if sell_all:
+                shares = current_shares
+            if not matches or shares <= 0 or shares > current_shares:
+                raise ValueError("Quantité supérieure à votre position réelle.")
+            if price_eur * shares > 1e12:
+                raise ValueError("Montant de l’opération trop élevé.")
+            remaining = shares
+            for record in matches:
+                row = norm(record)
+                col = next((h for h in fieldnames if h.lower().strip() in ("total_share", "share", "shares")), None)
+                qty = float((row.get("total_share") or row.get("share") or row.get("shares") or "0").replace(",", ".") or 0)
+                decrement = min(qty, remaining)
+                if col: record[col] = format(max(0, qty-decrement), ".10f").rstrip("0").rstrip(".")
+                remaining -= decrement
+                if remaining <= 1e-10: break
+            name = norm(matches[0]).get("name") or str(data.get("name") or identifier)
+        else:
+            name = str(data.get("name") or (norm(matches[0]).get("name") if matches else identifier))[:120]
+            cost_eur = 0.0
+            currencies = []
+            for record in matches:
+                row = norm(record)
+                qty = float((row.get("total_share") or row.get("share") or row.get("shares") or "0").replace(",", ".") or 0)
+                pru, pru_currency = parse_money(row.get("pru", "0"))
+                currencies.append(pru_currency)
+                cost_eur += qty * pru
+            old_rates = fx_rates(currencies) if currencies else {"EUR":1.0}
+            cost_eur = sum(float((norm(r).get("total_share") or norm(r).get("share") or norm(r).get("shares") or "0").replace(",", ".") or 0) * parse_money(norm(r).get("pru", "0"))[0] * old_rates.get(parse_money(norm(r).get("pru", "0"))[1], 1.0) for r in matches)
+            new_shares = current_shares + shares
+            if new_shares > 1e9:
+                raise ValueError("Quantité totale trop élevée.")
+            avg_eur = (cost_eur + price_eur*shares) / new_shares
+            for index,record in enumerate(matches):
+                if index: records.remove(record)
+            if matches:
+                target = matches[0]
+            else:
+                target = {key:"" for key in fieldnames}; records.append(target)
+                for key in fieldnames:
+                    low=key.lower().strip()
+                    if low in ("isin","indicatif","identifier"): target[key]=identifier
+                    elif low in ("groups_name","group_name","group"): target[key]=group
+                    elif low in ("name",): target[key]=name
+                    elif low in ("currency",): target[key]="EUR"
+            for key in fieldnames:
+                low=key.lower().strip()
+                if low in ("total_share","share","shares"): target[key]=format(new_shares,".10f").rstrip("0").rstrip(".")
+                elif low == "pru": target[key]=f"€{avg_eur:.8f}"
+                elif low == "name" and not target.get(key): target[key]=name
+        output=io.StringIO(newline="")
+        writer=csv.DictWriter(output,fieldnames=fieldnames,dialect=dialect,extrasaction="ignore")
+        writer.writeheader(); writer.writerows(records)
+        with db_connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            saved_portfolio = db.execute("SELECT filename FROM portfolios WHERE user_id=?", (user_id,)).fetchone()
+            filename = saved_portfolio["filename"] if saved_portfolio else source_name
+            db.execute(
+                "INSERT INTO portfolios(user_id,csv_text,filename,updated_at) VALUES(?,?,?,?) "
+                "ON CONFLICT(user_id) DO UPDATE SET csv_text=excluded.csv_text,updated_at=excluded.updated_at",
+                (user_id, output.getvalue(), filename, int(time.time())),
+            )
+            db.execute("INSERT INTO real_trades(user_id,identifier,name,group_name,side,shares,price,currency,original_price,fx_rate,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                       (user_id,identifier,name,group,side,shares,price_eur,currency,original_price,rate,int(time.time()*1000)))
+        with CACHE_LOCK: CACHE.pop(str(source),None)
+
+
+def portfolio_lock(user_id):
+    with CACHE_LOCK:
+        return HISTORY_LOCKS.setdefault(user_id, threading.RLock())
+
+
+def reset_graph(user_id):
+    # Wait for ongoing observations so they cannot restore pre-reset history.
+    with portfolio_lock(user_id):
+        source = source_for(user_id)
+        with db_connect() as db:
+            db.execute("DELETE FROM portfolio_snapshots WHERE user_id=?", (user_id,))
+            db.execute("DELETE FROM asset_snapshots WHERE user_id=?", (user_id,))
+        with CACHE_LOCK:
+            CACHE.pop(str(source), None)
+
+
+def build_portfolio(user_id, force=False):
+    with portfolio_lock(user_id):
+        return _build_portfolio(user_id, force)
+
+
+def _build_portfolio(user_id, force=False):
+    source = source_for(user_id)
+    if source is None:
+        return {"assets": [], "value": 0, "cost": 0, "latentGain": 0, "latentGainPercent": 0,
+                "dayChange": 0, "cashValue": 0, "series": [],
+                "liveCount": 0, "trackedCount": 0, "issues": [], "trades": [],
+                "sourceName": "Aucun CSV importé", "updatedAt": int(time.time() * 1000)}
+    cache_key, mtime = str(source), source.stat().st_mtime_ns
+    with CACHE_LOCK:
+        cached = CACHE.get(cache_key)
+        if not force and cached and cached["mtime"] == mtime and time.time() - cached["at"] < CACHE_SECONDS:
+            return cached["value"]
+    rows = [row for row in read_rows(source) if row["identifier"] == "LIQUIDITY_EURO" or float(row["shares"].replace(",", ".")) != 0]
+    with ThreadPoolExecutor(max_workers=min(10, max(1, len(rows)))) as pool:
+        market_items = list(pool.map(fetch_asset_market, [(row, index) for index, row in enumerate(rows)]))
+    currencies = ["USD"]
+    for item in market_items:
+        meta = (item["market"] or {}).get("meta") or {}
+        currencies.extend([meta.get("currency") or item["fallbackCurrency"], parse_money(item["row"]["pru"])[1]])
+    rates = fx_rates(currencies)
+    assets = [finish_asset(item, rates) for item in market_items]
+    issues = [{"identifier": asset["id"], "name": asset["name"], "group": asset["group"], "missing": asset["issue"]}
+              for asset in assets if asset["issue"]]
+    securities = [asset for asset in assets if not asset["isCash"]]
+    total_value = sum(asset["value"] for asset in assets if asset["value"] is not None)
+    recorded_at = int(time.time() * 1000)
+    with db_connect() as db:
+        # Every uncached market fetch is an app observation. Cached responses never enter this block.
+        db.execute("INSERT OR REPLACE INTO portfolio_snapshots(user_id,recorded_at,value) VALUES(?,?,?)", (user_id, recorded_at, total_value))
+        for asset in assets:
+            if asset["value"] is not None:
+                db.execute("INSERT OR REPLACE INTO asset_snapshots(user_id,asset_key,recorded_at,value) VALUES(?,?,?,?)",
+                           (user_id, asset["assetKey"], recorded_at, asset["value"]))
+        snapshots = db.execute("SELECT recorded_at,value FROM portfolio_snapshots WHERE user_id=? ORDER BY recorded_at", (user_id,)).fetchall()
+        asset_history = db.execute("SELECT asset_key,recorded_at,value FROM asset_snapshots WHERE user_id=? ORDER BY recorded_at", (user_id,)).fetchall()
+    history_by_asset = {}
+    for row in asset_history:
+        history_by_asset.setdefault(row["asset_key"], []).append(row)
+    for asset,item in zip(assets,market_items):
+        history = history_by_asset.get(asset["assetKey"], [])
+        opened_at=history[0]['recorded_at'] if history else recorded_at
+        asset['variations'] = market_variations(pack_market_history(item['market']),asset['shares'],asset['fx'],opened_at,asset['isCash'])
+        if asset["value"] is None or not history:
+            asset.update(totalChange=None, totalChangePercent=None, dayChange=None, dayChangePercent=None)
+            continue
+        first_value = history[0]["value"]
+        asset["totalChange"] = asset["value"] - first_value
+        asset["totalChangePercent"] = asset["totalChange"] / first_value * 100 if first_value else 0
+        asset["dayChange"] = asset["variations"]["1d"]["amount"]
+        asset["dayChangePercent"] = asset["variations"]["1d"]["percent"]
+    account_series = {}
+    for row in asset_history:
+        group = row["asset_key"].rsplit("|", 1)[0]
+        points = account_series.setdefault(group, {})
+        points[row["recorded_at"]] = points.get(row["recorded_at"], 0) + row["value"]
+    account_series = {group: [{"time": timestamp, "value": value} for timestamp, value in sorted(points.items())]
+                      for group, points in account_series.items()}
+    total_first = snapshots[0]["value"] if snapshots else total_value
+    total_cost = sum(asset["cost"] for asset in assets)
+    latent_gain = total_value - total_cost
+    response = {
+        "assets": assets, "value": total_value,
+        "cost": total_cost, "latentGain": latent_gain,
+        "latentGainPercent": latent_gain / total_cost * 100 if total_cost else 0,
+        "dayChange": sum(a["dayChange"] for a in assets if a["dayChange"] is not None),
+        "totalChange": total_value - total_first,
+        "cashValue": sum(asset["value"] for asset in assets if asset["isCash"] and asset["value"] is not None),
+        "liveCount": sum(1 for asset in securities if asset["live"]), "trackedCount": len(securities),
+        "issues": issues, "sourceName": source.name, "updatedAt": int(time.time() * 1000),
+        "series": [{"time": row["recorded_at"], "value": row["value"]} for row in snapshots],
+        "accountSeries": account_series,
+    }
+    with db_connect() as db:
+        response["trades"] = [dict(row) for row in db.execute(
+            "SELECT identifier,name,group_name,side,shares,price,currency,original_price,fx_rate,recorded_at FROM real_trades WHERE user_id=? ORDER BY recorded_at DESC,id DESC",
+            (user_id,)).fetchall()]
+    for asset in assets:
+        asset.pop("live", None)
+        asset.pop("issue", None)
+    with CACHE_LOCK:
+        CACHE[cache_key] = {"at": time.time(), "mtime": mtime, "value": response}
+    return response
+
+
+def paper_quote(identifier):
+    identifier = identifier_value(identifier)
+    resolved = resolve_asset(clean_row({"identifier": identifier}))
+    symbol = resolved.get("symbol") or identifier
+    try:
+        market = chart(symbol, "2y", "1d", "")
+        meta = market.get("meta") or {}
+        price = positive_number(meta.get("regularMarketPrice"), "Cours")
+        currency = meta.get("currency")
+        if not currency:
+            raise ValueError("Devise du cours inconnue")
+        rate = 1.0
+        if currency != "EUR":
+            lookup = "GBP" if currency == "GBp" else currency
+            fx = chart(f"{lookup}EUR=X", "5d", "1d", "").get("meta") or {}
+            rate = positive_number(fx.get("regularMarketPrice"), "Taux de change")
+            if currency == "GBp":
+                rate *= .01
+        ensure_icon(identifier,symbol,ICON_DOMAINS.get(identifier,''))
+        return {"identifier": symbol, "name": resolved["name"], "priceEur": price*rate, "originalPrice": price, "fxRate": rate,
+                "currency": currency, "quotedAt": meta.get("regularMarketTime"),"marketHistory":pack_market_history(market)}
+    except Exception:
+        raise ValueError("Cotation indisponible. Vous pouvez saisir un prix de simulation en EUR.")
+
+
+paper_service = PaperService(db_connect, paper_quote)
+
+
+def paper_fx(currency):
+    if currency not in ('EUR', 'USD'):
+        raise ValueError('Choisissez EUR ou USD.')
+    if currency == 'EUR':
+        return {'currency':'EUR','rate':1.0}
+    try:
+        meta = chart('USDEUR=X', '5d', '1d', '').get('meta') or {}
+        rate = positive_number(meta.get('regularMarketPrice'), 'Taux USD vers EUR', 1e6)
+        return {'currency':'USD','rate':rate,'quotedAt':meta.get('regularMarketTime')}
+    except Exception:
+        raise ValueError('Taux de change indisponible. Saisissez le nombre d’euros pour 1 USD pour votre simulation.')
+
+
+def prepare_paper_import(text):
+    rows, errors = parse_csv_text(text)
+    for index, row in enumerate(rows, 2):
+        try:
+            shares = float(row['shares'].replace(',', '.'))
+            pru = parse_money(row['pru'])[0]
+            if not math.isfinite(shares) or not 0 <= shares <= 1e9 or not math.isfinite(pru) or not 0 <= pru <= 1e9:
+                raise ValueError('quantité ou PRU invalide')
+            if len(row['group']) > 200:
+                raise ValueError('nom d’enveloppe trop long')
+            if row['identifier'] != 'LIQUIDITY_EURO':
+                identifier_value(row['identifier'])
+            if row['current_price']:
+                value = parse_money(row['current_price'])[0]
+                if not math.isfinite(value) or value < 0:
+                    raise ValueError('prix actuel invalide')
+        except (ValueError, OverflowError) as error:
+            errors.append(f'ligne {index}: {error}')
+    if errors:
+        return [], 0, errors
+    with ThreadPoolExecutor(max_workers=min(10, max(1,len(rows)))) as pool:
+        items = list(pool.map(fetch_asset_market, [(row,index) for index,row in enumerate(rows)]))
+    currencies = ['USD']
+    for item in items:
+        currencies.extend([(item['market'] or {}).get('meta',{}).get('currency') or item['fallbackCurrency'],parse_money(item['row']['pru'])[1]])
+    rates = fx_rates(currencies)
+    positions, cash = {}, 0
+    for item in items:
+        asset = finish_asset(item,rates)
+        if asset['isCash']:
+            cash += asset['shares']
+            continue
+        if not asset['shares']:
+            continue
+        price = asset['priceEur'] if asset['priceEur'] is not None else asset['pruEur']
+        if not all(math.isfinite(v) and 0 <= v <= 1e12 for v in (price,asset['cost'],asset['shares']*price)):
+            return [],0,['Valeur ou coût de position invalide.']
+        key = (asset['group'],asset['id'].upper())
+        if key not in positions:
+            positions[key] = {'identifier':key[1],'group':key[0],'name':asset['name'],'shares':0,'cost':0,
+                              'price':price,'quoted_at':int(time.time()*1000) if item['market'] else 0}
+        positions[key]['shares'] += asset['shares']
+        positions[key]['cost'] += asset['cost']
+        if positions[key]['shares'] > 1e9:
+            return [],0,['Quantité totale trop élevée pour une position.']
+    if cash+sum(p['cost'] for p in positions.values()) > 1e12:
+        return [],0,['Capital total trop élevé.']
+    return list(positions.values()),cash,[]
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(PUBLIC), **kwargs)
+
+    def log_message(self, fmt, *args):
+        print(f"[{datetime.now(timezone.utc).isoformat(timespec='seconds')}] {fmt % args}")
+
+    def send_json(self, status, body, cookie=None):
+        data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def body(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if length > MAX_UPLOAD:
+            raise ValueError("fichier trop volumineux (maximum 2 Mo)")
+        return self.rfile.read(length)
+
+    def json_body(self):
+        return json.loads(self.body().decode("utf-8"))
+
+    def session_token(self):
+        cookie = SimpleCookie(self.headers.get("Cookie", ""))
+        return cookie.get(SESSION_COOKIE).value if cookie.get(SESSION_COOKIE) else None
+
+    def current_user(self):
+        token = self.session_token()
+        if not token:
+            return None
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        with db_connect() as db:
+            row = db.execute("SELECT users.id,users.name,users.email FROM sessions JOIN users ON users.id=sessions.user_id WHERE token_hash=? AND expires_at>?",
+                             (token_hash, int(time.time()))).fetchone()
+        return dict(row) if row else None
+
+    def create_session(self, user_id):
+        token = secrets.token_urlsafe(32)
+        with db_connect() as db:
+            db.execute("DELETE FROM sessions WHERE expires_at<=?", (int(time.time()),))
+            db.execute("INSERT INTO sessions VALUES (?,?,?)", (hashlib.sha256(token.encode()).hexdigest(), user_id, int(time.time()) + SESSION_SECONDS))
+        return f"{SESSION_COOKIE}={token}; Path=/; Max-Age={SESSION_SECONDS}; HttpOnly; SameSite=Strict"
+
+    def require_user(self):
+        user = self.current_user()
+        if not user:
+            self.send_json(401, {"error": "authentication_required"})
+        return user
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        if parsed.path in {"/api/virtual", "/api/virtual/quote", "/api/virtual/fx", "/api/comparison"}:
+            user = self.require_user()
+            if not user:
+                return
+            try:
+                query = parse_qs(parsed.query)
+                force = query.get("refresh", ["0"])[0] == "1"
+                if parsed.path == "/api/virtual/fx":
+                    return self.send_json(200, paper_fx(query.get('currency',['USD'])[0]))
+                if parsed.path == "/api/virtual/quote":
+                    quote_data=paper_quote(query.get("identifier", [""])[0])
+                    return self.send_json(200, {key:value for key,value in quote_data.items() if key!='marketHistory'})
+                virtual = paper_service.portfolio(user["id"], force)
+                if parsed.path == "/api/virtual":
+                    return self.send_json(200, virtual)
+                real = build_portfolio(user["id"], force)
+                series = compare_series(real["series"], virtual["series"])
+                return self.send_json(200, {"real": real, "virtual": virtual, "series": series})
+            except ValueError as error:
+                return self.send_json(400, {"error": str(error)})
+            except Exception as error:
+                return self.send_json(500, {"error": str(error)})
+        if parsed.path == "/api/auth/me":
+            user = self.current_user()
+            return self.send_json(200 if user else 401, {"user": user} if user else {"error": "authentication_required"})
+        if parsed.path == "/api/portfolio":
+            user = self.require_user()
+            if not user:
+                return
+            try:
+                force = parse_qs(parsed.query).get("refresh", ["0"])[0] == "1"
+                return self.send_json(200, build_portfolio(user["id"], force))
+            except Exception as error:
+                return self.send_json(500, {"error": str(error)})
+        if parsed.path in {"/", "/index.html", "/virtuel.html", "/comparaison.html"} and not self.current_user():
+            self.send_response(302)
+            self.send_header("Location", "/auth.html")
+            self.end_headers()
+            return
+        super().do_GET()
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        try:
+            if parsed.path == "/api/portfolio/trade":
+                user = self.require_user()
+                if not user:
+                    return
+                real_trade(user["id"], self.json_body())
+                return self.send_json(200, build_portfolio(user["id"], True))
+            if parsed.path in {"/api/virtual/reset-graph", "/api/virtual/reset-simulation", "/api/virtual/position/edit", "/api/virtual/position/sell"}:
+                user = self.require_user()
+                if not user:
+                    return
+                data = self.json_body()
+                if not isinstance(data,dict):
+                    raise ValueError('Données invalides.')
+                if parsed.path in {"/api/virtual/reset-graph", "/api/virtual/reset-simulation", "/api/virtual/position/sell"} and data.get('confirmed') is not True:
+                    raise ValueError('Veuillez confirmer cette opération.')
+                if parsed.path == "/api/virtual/reset-simulation":
+                    paper_service.reset_simulation(user['id'],data.get('initialCash'))
+                elif parsed.path == "/api/virtual/reset-graph":
+                    paper_service.reset_graph(user['id'])
+                elif parsed.path == "/api/virtual/position/edit":
+                    paper_service.edit_position(user['id'],data)
+                else:
+                    sell_all=data.get('sellAll',True)
+                    if not isinstance(sell_all,bool) or (not sell_all and 'shares' not in data):
+                        raise ValueError('Indiquez une quantité à vendre ou choisissez Tout vendre.')
+                    paper_service.trade(user['id'],{**data,'side':'sell','shares':data.get('shares',1),'sellAll':sell_all})
+                return self.send_json(200, {'ok':True})
+            if parsed.path in {"/api/virtual/create", "/api/virtual/trade"}:
+                user = self.require_user()
+                if not user:
+                    return
+                data = self.json_body()
+                if not isinstance(data, dict):
+                    raise ValueError("Données invalides.")
+                if parsed.path == "/api/virtual/create":
+                    paper_service.create(user["id"], data.get("initialCash"))
+                else:
+                    paper_service.trade(user["id"], data)
+                return self.send_json(200, {"ok": True})
+            if parsed.path == "/api/auth/register":
+                data = self.json_body()
+                email, password = str(data.get("email", "")).strip().lower(), str(data.get("password", ""))
+                if "@" not in email or not password:
+                    return self.send_json(400, {"error": "E-mail valide et mot de passe requis."})
+                name = email.split("@", 1)[0].replace(".", " ").replace("_", " ").split()[0].capitalize()
+                salt = secrets.token_bytes(16)
+                try:
+                    with db_connect() as db:
+                        cursor = db.execute("INSERT INTO users(name,email,salt,password_hash,created_at) VALUES(?,?,?,?,?)",
+                                            (name, email, salt, password_digest(password, salt), int(time.time())))
+                        user_id = cursor.lastrowid
+                except sqlite3.IntegrityError:
+                    return self.send_json(409, {"error": "Un compte existe déjà avec cet e-mail."})
+                return self.send_json(201, {"user": {"id": user_id, "name": name, "email": email}}, self.create_session(user_id))
+            if parsed.path == "/api/auth/login":
+                data = self.json_body()
+                email, password = str(data.get("email", "")).strip().lower(), str(data.get("password", ""))
+                with db_connect() as db:
+                    row = db.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+                valid = row and hmac.compare_digest(row["password_hash"], password_digest(password, row["salt"]))
+                if not valid:
+                    return self.send_json(401, {"error": "E-mail ou mot de passe incorrect."})
+                user = {"id": row["id"], "name": row["name"], "email": row["email"]}
+                return self.send_json(200, {"user": user}, self.create_session(row["id"]))
+            if parsed.path == "/api/auth/logout":
+                token = self.session_token()
+                if token:
+                    with db_connect() as db:
+                        db.execute("DELETE FROM sessions WHERE token_hash=?", (hashlib.sha256(token.encode()).hexdigest(),))
+                return self.send_json(200, {"ok": True}, f"{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict")
+            if parsed.path == "/api/portfolio/reset-graph":
+                user = self.require_user()
+                if not user:
+                    return
+                if self.json_body().get("confirmed") is not True:
+                    return self.send_json(400, {"error": "Veuillez confirmer la remise à zéro du graphique."})
+                reset_graph(user["id"])
+                return self.send_json(200, {"ok": True})
+            if parsed.path == "/api/import":
+                user = self.require_user()
+                if not user:
+                    return
+                raw = self.body()
+                try:
+                    text = raw.decode("utf-8-sig")
+                except UnicodeDecodeError:
+                    return self.send_json(400, {"error": "Le CSV doit être encodé en UTF-8."})
+                rows, errors = parse_csv_text(text)
+                if errors:
+                    return self.send_json(400, {"error": "CSV invalide", "details": errors})
+                with portfolio_lock(user["id"]):
+                    target = save_import(user["id"], text, self.headers.get("X-Filename", "portfolio.csv"))
+                    portfolio = build_portfolio(user["id"], True)
+                return self.send_json(200, {"imported": len(rows), "portfolio": portfolio, "issues": portfolio["issues"], "sourceName": target.name})
+            return self.send_json(404, {"error": "Not found"})
+        except (ValueError, json.JSONDecodeError) as error:
+            return self.send_json(400, {"error": str(error)})
+        except Exception as error:
+            return self.send_json(500, {"error": str(error)})
+
+
+if __name__ == "__main__":
+    init_state()
+    server = ThreadingHTTPServer(("", PORT), Handler)
+    print(f"Freenary is running at http://localhost:{PORT}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        server.server_close()

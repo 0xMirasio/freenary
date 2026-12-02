@@ -1,0 +1,338 @@
+"""Persistent paper portfolios. All money and execution prices are in EUR."""
+import math
+import json
+import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from variations import market_variations, holding_opened_at
+
+PAPER_SCHEMA = """
+CREATE TABLE IF NOT EXISTS paper_accounts (
+ user_id INTEGER PRIMARY KEY REFERENCES users(id), initial_cash REAL NOT NULL,
+ cash REAL NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS paper_positions (
+ user_id INTEGER NOT NULL REFERENCES users(id), identifier TEXT NOT NULL,
+ name TEXT NOT NULL, shares REAL NOT NULL, cost REAL NOT NULL,
+ price REAL NOT NULL, quoted_at INTEGER NOT NULL DEFAULT 0,
+ group_name TEXT NOT NULL DEFAULT 'Virtuel',
+ PRIMARY KEY(user_id,identifier,group_name));
+CREATE TABLE IF NOT EXISTS paper_trades (
+ id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+ identifier TEXT NOT NULL, side TEXT NOT NULL, shares REAL NOT NULL,
+ price REAL NOT NULL, recorded_at INTEGER NOT NULL,
+ group_name TEXT NOT NULL DEFAULT 'Virtuel');
+CREATE TABLE IF NOT EXISTS paper_snapshots (
+ user_id INTEGER NOT NULL REFERENCES users(id), recorded_at INTEGER NOT NULL,
+ value REAL NOT NULL, PRIMARY KEY(user_id,recorded_at));
+CREATE TABLE IF NOT EXISTS paper_imports (
+ user_id INTEGER PRIMARY KEY REFERENCES users(id), csv_text TEXT NOT NULL,
+ filename TEXT NOT NULL, imported_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS paper_quotes (
+ user_id INTEGER NOT NULL REFERENCES users(id), identifier TEXT NOT NULL,
+ currency TEXT NOT NULL, price REAL NOT NULL, fx_rate REAL NOT NULL,
+ symbol TEXT NOT NULL, PRIMARY KEY(user_id,identifier));
+CREATE TABLE IF NOT EXISTS paper_asset_snapshots (
+ user_id INTEGER NOT NULL REFERENCES users(id), identifier TEXT NOT NULL,
+ group_name TEXT NOT NULL, recorded_at INTEGER NOT NULL, value REAL NOT NULL,
+ PRIMARY KEY(user_id,identifier,group_name,recorded_at));
+CREATE TABLE IF NOT EXISTS paper_market_history (
+ user_id INTEGER NOT NULL REFERENCES users(id), identifier TEXT NOT NULL,
+ history_json TEXT NOT NULL, PRIMARY KEY(user_id,identifier));
+"""
+
+
+def positive_number(value, label, maximum=1e12, allow_zero=False):
+    try:
+        result = float(str(value).replace(',', '.'))
+    except (TypeError, ValueError):
+        raise ValueError(f'{label} invalide.')
+    if not math.isfinite(result) or result < 0 or (result == 0 and not allow_zero) or result > maximum:
+        raise ValueError(f'{label} doit être positif et inférieur ou égal à {maximum:g}.')
+    return result
+
+
+def migrate_paper(db):
+    """Preserve existing paper holdings while enabling one symbol per envelope."""
+    if 'group_name' not in {r['name'] for r in db.execute('PRAGMA table_info(paper_positions)')}:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute("CREATE TABLE paper_positions_v2 (user_id INTEGER NOT NULL REFERENCES users(id), identifier TEXT NOT NULL, name TEXT NOT NULL, shares REAL NOT NULL, cost REAL NOT NULL, price REAL NOT NULL, quoted_at INTEGER NOT NULL DEFAULT 0, group_name TEXT NOT NULL DEFAULT 'Virtuel', PRIMARY KEY(user_id,identifier,group_name))")
+        db.execute("INSERT INTO paper_positions_v2 SELECT *, 'Virtuel' FROM paper_positions")
+        db.execute('DROP TABLE paper_positions')
+        db.execute('ALTER TABLE paper_positions_v2 RENAME TO paper_positions')
+    if 'group_name' not in {r['name'] for r in db.execute('PRAGMA table_info(paper_trades)')}:
+        db.execute("ALTER TABLE paper_trades ADD COLUMN group_name TEXT NOT NULL DEFAULT 'Virtuel'")
+    columns = {r['name'] for r in db.execute('PRAGMA table_info(paper_trades)')}
+    for name, definition in [('currency', "TEXT NOT NULL DEFAULT 'EUR'"), ('original_price', 'REAL'), ('fx_rate', 'REAL NOT NULL DEFAULT 1')]:
+        if name not in columns:
+            db.execute(f'ALTER TABLE paper_trades ADD COLUMN {name} {definition}')
+    db.execute('UPDATE paper_trades SET original_price=price WHERE original_price IS NULL')
+
+
+def identifier_value(value):
+    result = str(value or '').strip().upper()
+    if not re.fullmatch(r'[A-Z0-9.^=\-]{1,40}', result):
+        raise ValueError('Indiquez un ticker ou un ISIN valide.')
+    return result
+
+
+def native_pru_from_journal(trades, position, currency):
+    """Use original acquisition prices only when the journal matches this holding."""
+    shares = cost = native_cost = 0.0
+    exact = True
+    for trade in trades:
+        quantity, price = trade['shares'], trade['price']
+        original = trade['original_price'] if trade['original_price'] is not None else price
+        known = currency == 'EUR' or trade['currency'] == currency
+        unit = price if currency == 'EUR' else original
+        if trade['side'] == 'edit':
+            shares, cost, native_cost, exact = quantity, quantity*price, quantity*unit, known
+        elif trade['side'] == 'buy':
+            if shares <= 1e-12:
+                shares = cost = native_cost = 0.0
+                exact = True
+            shares += quantity
+            cost += quantity*price
+            native_cost += quantity*unit
+            exact = exact and known
+        elif trade['side'] == 'sell':
+            if shares <= 0 or quantity > shares+1e-8:
+                exact = False
+                shares = 0
+                continue
+            fraction = max(0,(shares-quantity)/shares)
+            cost *= fraction
+            native_cost *= fraction
+            shares = max(0,shares-quantity)
+    if exact and shares > 0 and math.isclose(shares,position['shares'],rel_tol=1e-9,abs_tol=1e-8) and math.isclose(cost,position['cost'],rel_tol=1e-9,abs_tol=1e-8):
+        return native_cost/shares
+    return None
+
+
+class PaperService:
+    def __init__(self, connect, quote):
+        self.connect, self.quote = connect, quote
+        self.locks = {}
+        self.guard = threading.Lock()
+
+    def lock(self, user_id):
+        with self.guard:
+            return self.locks.setdefault(user_id, threading.RLock())
+
+    def snapshot(self, db, user_id):
+        cash = db.execute('SELECT cash FROM paper_accounts WHERE user_id=?', (user_id,)).fetchone()['cash']
+        value = cash + db.execute('SELECT COALESCE(SUM(shares*price),0) FROM paper_positions WHERE user_id=?', (user_id,)).fetchone()[0]
+        last = db.execute('SELECT MAX(recorded_at) FROM paper_snapshots WHERE user_id=?', (user_id,)).fetchone()[0] or 0
+        timestamp = max(int(time.time()*1000), last+1)
+        db.execute('INSERT INTO paper_snapshots VALUES(?,?,?)', (user_id,timestamp,value))
+        db.execute('INSERT INTO paper_asset_snapshots SELECT user_id,identifier,group_name,?,shares*price FROM paper_positions WHERE user_id=?',(timestamp,user_id))
+
+    def create(self, user_id, initial_cash):
+        initial_cash = positive_number(initial_cash, 'Capital initial')
+        with self.lock(user_id), self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if db.execute('SELECT 1 FROM paper_accounts WHERE user_id=?', (user_id,)).fetchone():
+                raise ValueError('Votre portefeuille virtuel existe déjà.')
+            db.execute('INSERT INTO paper_accounts VALUES(?,?,?,?)', (user_id,initial_cash,initial_cash,int(time.time()*1000)))
+            self.snapshot(db,user_id)
+
+    def trade(self, user_id, data):
+        identifier = identifier_value(data.get('identifier'))
+        group = str(data.get('group') or 'Virtuel')[:200]
+        side = data.get('side')
+        if side not in ('buy','sell'):
+            raise ValueError('Choisissez un achat ou une vente.')
+        shares = positive_number(data.get('shares'), 'Quantité', 1e9)
+        currency = data.get('currency', 'EUR')
+        if currency not in ('EUR', 'USD'):
+            raise ValueError('Choisissez EUR ou USD.')
+        original_price = positive_number(data.get('price'), 'Prix unitaire', 1e9, allow_zero=side=='sell')
+        rate = positive_number(data.get('fxRate'), 'Taux USD vers EUR', 1e6) if currency == 'USD' else 1.0
+        price = original_price*rate
+        with self.lock(user_id), self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            account = db.execute('SELECT * FROM paper_accounts WHERE user_id=?', (user_id,)).fetchone()
+            if not account:
+                raise ValueError('Créez d’abord votre portefeuille virtuel.')
+            position = db.execute('SELECT * FROM paper_positions WHERE user_id=? AND identifier=? AND group_name=?', (user_id,identifier,group)).fetchone()
+            cash = account['cash']
+            quantity, cost = (position['shares'], position['cost']) if position else (0,0)
+            if side == 'sell' and data.get('sellAll') is True:
+                shares = quantity
+            amount = shares*price
+            if amount > 1e12:
+                raise ValueError('Montant simulé trop élevé.')
+            if side == 'buy':
+                if amount > cash + 1e-8:
+                    raise ValueError('Liquidités virtuelles insuffisantes.')
+                quantity, cost, cash = quantity+shares, cost+amount, max(0,cash-amount)
+            else:
+                if not position or shares > quantity:
+                    raise ValueError('Quantité supérieure à votre position virtuelle.')
+                cost = cost*(quantity-shares)/quantity
+                quantity, cash = quantity-shares, cash+amount
+            if quantity <= 1e-12:
+                db.execute('DELETE FROM paper_positions WHERE user_id=? AND identifier=? AND group_name=?', (user_id,identifier,group))
+                db.execute('DELETE FROM paper_asset_snapshots WHERE user_id=? AND identifier=? AND group_name=?',(user_id,identifier,group))
+            else:
+                name = position['name'] if position else str(data.get('name') or identifier)[:120]
+                db.execute('INSERT INTO paper_positions VALUES(?,?,?,?,?,?,0,?) ON CONFLICT(user_id,identifier,group_name) DO UPDATE SET name=excluded.name,shares=excluded.shares,cost=excluded.cost,price=excluded.price,quoted_at=0',
+                           (user_id,identifier,name,quantity,cost,price,group))
+            db.execute('UPDATE paper_accounts SET cash=? WHERE user_id=?', (cash,user_id))
+            db.execute('INSERT INTO paper_trades(user_id,identifier,side,shares,price,recorded_at,group_name,currency,original_price,fx_rate) VALUES(?,?,?,?,?,?,?,?,?,?)',
+                       (user_id,identifier,side,shares,price,int(time.time()*1000),group,currency,original_price,rate))
+            self.snapshot(db,user_id)
+
+    def import_positions(self, user_id, positions, cash, text, filename):
+        with self.lock(user_id), self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            account = db.execute('SELECT 1 FROM paper_accounts WHERE user_id=?',(user_id,)).fetchone()
+            if not account:
+                capital = cash + sum(p['cost'] for p in positions)
+                db.execute('INSERT INTO paper_accounts VALUES(?,?,?,?)',(user_id,capital,cash,int(time.time()*1000)))
+            else:
+                db.execute('UPDATE paper_accounts SET cash=? WHERE user_id=?',(cash,user_id))
+            db.execute('DELETE FROM paper_positions WHERE user_id=?',(user_id,))
+            for p in positions:
+                db.execute('INSERT INTO paper_positions VALUES(?,?,?,?,?,?,?,?)',
+                           (user_id,p['identifier'],p['name'],p['shares'],p['cost'],p['price'],p['quoted_at'],p['group']))
+            db.execute('INSERT INTO paper_imports VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET csv_text=excluded.csv_text,filename=excluded.filename,imported_at=excluded.imported_at',
+                       (user_id,text,filename[:200],int(time.time()*1000)))
+            self.snapshot(db,user_id)
+
+    def edit_position(self, user_id, data):
+        identifier = identifier_value(data.get('identifier'))
+        group = str(data.get('group') or 'Virtuel')[:200]
+        shares = positive_number(data.get('shares'),'Nombre d’actions',1e9)
+        currency = data.get('currency','EUR')
+        if currency not in ('EUR','USD'):
+            raise ValueError('Choisissez EUR ou USD.')
+        original_pru = positive_number(data.get('pru'),'PRU',1e9,allow_zero=True)
+        rate = positive_number(data.get('fxRate'),'Taux USD vers EUR',1e6) if currency=='USD' else 1.0
+        pru = original_pru*rate
+        if shares*pru > 1e12:
+            raise ValueError('Coût de position trop élevé.')
+        with self.lock(user_id), self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT 1 FROM paper_positions WHERE user_id=? AND identifier=? AND group_name=?',(user_id,identifier,group)).fetchone()
+            if not row:
+                raise ValueError('Cette position n’existe plus.')
+            db.execute('UPDATE paper_positions SET shares=?,cost=? WHERE user_id=? AND identifier=? AND group_name=?',(shares,shares*pru,user_id,identifier,group))
+            db.execute("INSERT INTO paper_trades(user_id,identifier,side,shares,price,recorded_at,group_name,original_price,currency,fx_rate) VALUES(?,?,'edit',?,?,?,?,?,?,?)",(user_id,identifier,shares,pru,int(time.time()*1000),group,original_pru,currency,rate))
+            self.snapshot(db,user_id)
+
+    def reset_graph(self, user_id):
+        with self.lock(user_id), self.connect() as db:
+            if not db.execute('SELECT 1 FROM paper_accounts WHERE user_id=?',(user_id,)).fetchone():
+                raise ValueError('Aucun portefeuille virtuel à réinitialiser.')
+            db.execute('DELETE FROM paper_snapshots WHERE user_id=?',(user_id,))
+            db.execute('DELETE FROM paper_asset_snapshots WHERE user_id=?',(user_id,))
+            self.snapshot(db,user_id)
+
+    def reset_simulation(self, user_id, initial_cash):
+        initial_cash = positive_number(initial_cash, 'Nouveau capital initial')
+        with self.lock(user_id), self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if not db.execute('SELECT 1 FROM paper_accounts WHERE user_id=?',(user_id,)).fetchone():
+                raise ValueError('Aucune simulation virtuelle à réinitialiser.')
+            for table in ('paper_positions','paper_trades','paper_snapshots','paper_imports','paper_quotes','paper_asset_snapshots','paper_market_history'):
+                db.execute(f'DELETE FROM {table} WHERE user_id=?',(user_id,))
+            db.execute('UPDATE paper_accounts SET initial_cash=?,cash=?,created_at=? WHERE user_id=?',
+                       (initial_cash,initial_cash,int(time.time()*1000),user_id))
+            self.snapshot(db,user_id)
+
+    def portfolio(self, user_id, refresh=False):
+        with self.lock(user_id):
+            with self.connect() as db:
+                account = db.execute('SELECT * FROM paper_accounts WHERE user_id=?', (user_id,)).fetchone()
+                if not account:
+                    return {'account':None,'positions':[],'trades':[],'series':[]}
+                positions = [dict(r) for r in db.execute('SELECT * FROM paper_positions WHERE user_id=? ORDER BY group_name,identifier',(user_id,))]
+                imported = db.execute('SELECT filename FROM paper_imports WHERE user_id=?',(user_id,)).fetchone()
+                saved_quotes = {r['identifier']:dict(r) for r in db.execute('SELECT * FROM paper_quotes WHERE user_id=?',(user_id,))}
+                market_cache={}
+                for r in db.execute('SELECT * FROM paper_market_history WHERE user_id=?',(user_id,)):
+                    try:market_cache[r['identifier']]=json.loads(r['history_json'])
+                    except (ValueError,TypeError):pass
+                basis_trades = {}
+                for trade in db.execute('SELECT * FROM paper_trades WHERE user_id=? ORDER BY id',(user_id,)):
+                    basis_trades.setdefault((trade['identifier'],trade['group_name']),[]).append(trade)
+            now = int(time.time()*1000)
+            due = [p for p in positions if refresh or now-p['quoted_at'] > 30*60*1000 or p['identifier'] not in saved_quotes or p['identifier'] not in market_cache]
+            def one(position):
+                try:
+                    return position['identifier'],self.quote(position['identifier'])
+                except Exception:
+                    return position['identifier'],None
+            with ThreadPoolExecutor(max_workers=min(6,max(1,len(due)))) as pool:
+                quotes = dict(pool.map(one,due))
+            with self.connect() as db:
+                for p in positions:
+                    quote = quotes.get(p['identifier'])
+                    if quote:
+                        p.update(price=quote['priceEur'],quoted_at=now)
+                        db.execute('UPDATE paper_positions SET price=?,quoted_at=? WHERE user_id=? AND identifier=?',
+                                   (p['price'],now,user_id,p['identifier']))
+                        currency = quote.get('currency','EUR')
+                        rate = quote.get('fxRate',1)
+                        native_price = quote.get('originalPrice',p['price'])
+                        symbol = quote.get('identifier',p['identifier'])
+                        db.execute('INSERT INTO paper_quotes VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,identifier) DO UPDATE SET currency=excluded.currency,price=excluded.price,fx_rate=excluded.fx_rate,symbol=excluded.symbol',
+                                   (user_id,p['identifier'],currency,native_price,rate,symbol))
+                        saved_quotes[p['identifier']] = {'currency':currency,'fx_rate':rate,'symbol':symbol}
+                        if quote.get('marketHistory'):
+                            market_cache[p['identifier']]=quote['marketHistory']
+                            db.execute('INSERT INTO paper_market_history VALUES(?,?,?) ON CONFLICT(user_id,identifier) DO UPDATE SET history_json=excluded.history_json',(user_id,p['identifier'],json.dumps(quote['marketHistory'],allow_nan=False)))
+                    native = saved_quotes.get(p['identifier'])
+                    p['quoteCurrency'] = native['currency'] if native else None
+                    p['quoteFx'] = native['fx_rate'] if native else None
+                    p['quotePrice'] = p['price']/native['fx_rate'] if native and native['fx_rate']>0 else None
+                    p['quoteSymbol'] = native['symbol'] if native else None
+                    p['quoteAvailable'] = bool(p['quoted_at']) and (p['identifier'] not in quotes or quote is not None)
+                    p['value'] = p['shares']*p['price']
+                    p['gain'] = p['value']-p['cost']
+                    p['gainPercent'] = p['gain']/p['cost']*100 if p['cost'] else 0
+                    p['pru'] = p['cost']/p['shares']
+                    currency = p['quoteCurrency'] or 'EUR'
+                    basis = native_pru_from_journal(basis_trades.get((p['identifier'],p['group_name']),[]),p,currency)
+                    p['pruQuoteCurrency'] = currency
+                    p['pruQuoteConverted'] = basis is None and currency!='EUR'
+                    p['pruQuote'] = basis if basis is not None else p['pru']/(p['quoteFx'] or 1)
+                    p['group'] = p['group_name']
+                if any(quotes.values()):
+                    self.snapshot(db,user_id)
+                for p in positions:
+                    key = (p['identifier'],p['group_name'])
+                    opened_at=holding_opened_at(basis_trades.get(key,[]),p,account['created_at'])
+                    p['variations'] = market_variations(market_cache.get(p['identifier']),p['shares'],p['quoteFx'],opened_at)
+                    p['icon'] = '/icons/'+p['identifier']+'.png'
+                series = [{'time':r['recorded_at'],'value':r['value']} for r in db.execute('SELECT * FROM paper_snapshots WHERE user_id=? ORDER BY recorded_at',(user_id,))]
+                trades = [dict(r) for r in db.execute('SELECT * FROM paper_trades WHERE user_id=? ORDER BY id DESC',(user_id,))]
+            account = dict(account)
+            value = account['cash']+sum(p['value'] for p in positions)
+            return {'account':account,'positions':positions,'trades':trades,'series':series,
+                    'value':value,'gain':value-account['initial_cash'],
+                    'gainPercent':(value/account['initial_cash']-1)*100 if account['initial_cash'] else None,
+                    'sourceName':imported['filename'] if imported else None,'updatedAt':now}
+
+
+def compare_series(real, virtual):
+    """Normalize at the start of the shared history; carry observations forward."""
+    if not real or not virtual:
+        return []
+    start = max(real[0]['time'],virtual[0]['time'])
+    first_real = next(p['value'] for p in reversed(real) if p['time'] <= start)
+    first_virtual = next(p['value'] for p in reversed(virtual) if p['time'] <= start)
+    if first_real <= 0 or first_virtual <= 0:
+        return []
+    timeline = sorted({start} | {p['time'] for p in real+virtual if p['time'] >= start})
+    ri = vi = 0
+    result = []
+    for timestamp in timeline:
+        while ri+1 < len(real) and real[ri+1]['time'] <= timestamp:
+            ri += 1
+        while vi+1 < len(virtual) and virtual[vi+1]['time'] <= timestamp:
+            vi += 1
+        result.append({'time':timestamp,'real':(real[ri]['value']/first_real-1)*100,
+                       'virtual':(virtual[vi]['value']/first_virtual-1)*100})
+    return result
