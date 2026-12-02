@@ -3,7 +3,7 @@ import {
 } from './vendor/lightweight-charts-5.2.0.mjs';
 import { calculateTrend, trendLines } from './trading-indicators.js?v=20261202-archive';
 import { mountWatchlist } from './trading-watchlist.js?v=20261202-workspace';
-import { mountTrades } from './trading-trades.js?v=20261202-trades';
+import { mountTrades } from './trading-trades.js?v=20261202-pru';
 import { mountResistance } from './trading-drawings.js?v=20261202-delete';
 
 const $ = selector => document.querySelector(selector);
@@ -750,7 +750,7 @@ $('#marketMeasureSave').addEventListener('click', async () => {
   finally { ruler.update(); }
 });
 const trades = mountTrades({
-  chart, series, host: chartHost, button: $('#marketTrades'), api,
+  chart, series, host: chartHost, button: $('#marketTrades'), pruButton: $('#marketPru'), pruSelect: $('#marketPruSource'), api,
   getCandles: () => candles, getCurrency: () => data?.currency,
   formatTime: time => formatTime(time, true, '1h'), formatMoney: money,
   blocked: () => measureActive || resistance.active

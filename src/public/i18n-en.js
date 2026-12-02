@@ -551,3 +551,8 @@ Object.assign(EN, {
   'Transactions et PRU': 'Trades and avg. cost', 'PRU réel': 'Avg. cost (real)', 'PRU virtuel': 'Avg. cost (virtual)',
   'Achat réel': 'Real purchase', 'Vente réelle': 'Real sale', 'Achat virtuel': 'Virtual purchase', 'Vente virtuelle': 'Virtual sale', 'Prix': 'Price'
 });
+
+Object.assign(EN, {
+  'Achats et ventes': 'Buys and sells', 'Prix de revient unitaire (PRU)': 'Average cost (PRU)', 'PRU': 'Avg. cost', 'PRU affiché': 'Average cost shown',
+  'PRU réel + virtuel': 'Avg. cost real + virtual'
+});

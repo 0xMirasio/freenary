@@ -8,10 +8,14 @@ const KINDS = {
 };
 
 /** Draws the user's real / virtual buys and sells on the candles, and their average cost (PRU) as a full-width line. */
-export function mountTrades({ chart, series, host, button, api, getCandles, getCurrency, formatTime, formatMoney, blocked }) {
-  const storageKey = 'freenary.trades';
-  let visible = true;
-  try { visible = localStorage.getItem(storageKey) !== '0'; } catch { /* storage unavailable */ }
+export function mountTrades({ chart, series, host, button, pruButton, pruSelect, api, getCandles, getCurrency, formatTime, formatMoney, blocked }) {
+  let visible = true, pruVisible = true, pruSource = 'both';
+  try {
+    visible = localStorage.getItem('freenary.trades') !== '0';
+    pruVisible = localStorage.getItem('freenary.pru') !== '0';
+    pruSource = ['real', 'virtual', 'both'].includes(localStorage.getItem('freenary.pruSource')) ? localStorage.getItem('freenary.pruSource') : 'both';
+  } catch { /* storage unavailable */ }
+  const remember = (key, value) => { try { localStorage.setItem(key, value); } catch { /* ignore */ } };
   let identifier = '';
   let transactions = [];
   let costs = [];
@@ -95,9 +99,10 @@ export function mountTrades({ chart, series, host, button, api, getCandles, getC
   function applyLines() {
     for (const line of lines) series.removePriceLine(line);
     lines = [];
-    if (!visible) return;
+    if (!pruVisible) return;
     const currency = getCurrency();
     for (const cost of costs) {
+      if (pruSource !== 'both' && cost.source !== pruSource) continue;
       if (!Number.isFinite(cost.price) || (currency && cost.currency !== currency)) continue;
       lines.push(series.createPriceLine({
         price: cost.price, color: COLORS[cost.source] + 'b0', lineWidth: 2, lineStyle: 2,
@@ -162,9 +167,25 @@ export function mountTrades({ chart, series, host, button, api, getCandles, getC
   button.setAttribute('aria-pressed', String(visible));
   button.addEventListener('click', () => {
     visible = !visible;
-    try { localStorage.setItem(storageKey, visible ? '1' : '0'); } catch { /* ignore */ }
+    remember('freenary.trades', visible ? '1' : '0');
     button.setAttribute('aria-pressed', String(visible));
     hidePopup(); refresh();
+  });
+  const syncPru = () => {
+    pruButton.setAttribute('aria-pressed', String(pruVisible));
+    pruSelect.value = pruSource;
+    pruSelect.closest('label').hidden = !pruVisible;
+  };
+  syncPru();
+  pruButton.addEventListener('click', () => {
+    pruVisible = !pruVisible;
+    remember('freenary.pru', pruVisible ? '1' : '0');
+    syncPru(); refresh();
+  });
+  pruSelect.addEventListener('change', () => {
+    pruSource = pruSelect.value;
+    remember('freenary.pruSource', pruSource);
+    refresh();
   });
 
   async function load(next) {
