@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
 from paper import PAPER_SCHEMA, PaperService, compare_series, identifier_value, positive_number, migrate_paper
 from trading import SCHEMA as TRADING_SCHEMA, TradingService
+from trading_workspace import SCHEMA as WORKSPACE_SCHEMA, TradingWorkspace
 from variations import market_variations, pack_market_history
 
 ROOT = Path(__file__).resolve().parent
@@ -106,6 +107,7 @@ def init_state():
         """)
         db.executescript(PAPER_SCHEMA)
         db.executescript(TRADING_SCHEMA)
+        db.executescript(WORKSPACE_SCHEMA)
         migrate_paper(db)
         test_user = db.execute("SELECT id FROM users WHERE email='user'").fetchone()
         if not test_user:
@@ -838,6 +840,8 @@ trading_service = TradingService(
 )
 
 
+trading_workspace = TradingWorkspace(db_connect, trading_service.instruments)
+
 
 def paper_fx(currency):
     if currency not in ('EUR', 'USD'):
@@ -958,14 +962,16 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
-        if parsed.path in {"/api/trading", "/api/trading/history"}:
+        if parsed.path in {"/api/trading", "/api/trading/history", "/api/trading/drawings"}:
             user = self.require_user()
             if not user:
                 return
             try:
                 if parsed.path == "/api/trading":
-                    return self.send_json(200, {"instruments": trading_service.instruments(user["id"])})
+                    return self.send_json(200, trading_workspace.state(user["id"]))
                 query = parse_qs(parsed.query)
+                if parsed.path == "/api/trading/drawings":
+                    return self.send_json(200, {"zones": trading_workspace.drawings(user["id"], query.get("identifier", [""])[0])})
                 return self.send_json(200, trading_service.history(user["id"],
                                      query.get("identifier", [""])[0], query.get("period", ["1h"])[0],
                                      query.get("extended", ["1"])[0] != "0",
@@ -1037,6 +1043,19 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         parsed = urlparse(self.path)
         try:
+            if parsed.path in {"/api/trading/preferences", "/api/trading/organization", "/api/trading/drawings"}:
+                user = self.require_user()
+                if not user:
+                    return
+                data = self.json_body()
+                if not isinstance(data, dict):
+                    raise ValueError("Données invalides.")
+                uid = user["id"]
+                if parsed.path.endswith("/preferences"):
+                    return self.send_json(200, trading_workspace.preference(uid, data.get("trend")))
+                if parsed.path.endswith("/organization"):
+                    return self.send_json(200, trading_workspace.organize(uid, data))
+                return self.send_json(200, {"zones": trading_workspace.change_drawing(uid, data)})
             if parsed.path == "/api/trading/watchlist":
                 user = self.require_user()
                 if not user:

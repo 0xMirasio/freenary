@@ -1,5 +1,5 @@
 import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261202-shared-performance';
-import { createPositionTable } from '/positions.js?v=20261202-shared-performance';
+import { createPositionTable } from '/positions.js?v=20261202-workspace';
 import { formatNativePrice } from '/quotes.js?v=20261202-shared-performance';
 import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=20261202-operation-history-v1';
 import { comparisonPeriods, comparisonSeriesForPeriod } from '/comparison.js?v=20261202-operation-history-v1';

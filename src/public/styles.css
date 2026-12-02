@@ -112,3 +112,7 @@ table{min-width:1240px}th:nth-last-child(-n+7),td:nth-last-child(-n+7){text-alig
 }
 .virtual-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (max-width: 700px) { .virtual-kpis { grid-template-columns: 1fr; } }
+.positions-card tr.position-strong-gain > td { background: #188a5b25; }
+.positions-card tr.position-strong-loss > td { background: #ca465229; }
+.positions-card tr.position-strong-gain .positive,
+.positions-card tr.position-strong-loss .negative { font-weight: 750; }

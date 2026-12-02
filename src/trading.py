@@ -53,6 +53,34 @@ def extended_sessions(meta):
     return sorted(set(sessions))
 
 
+def current_extended_windows(meta):
+    current = meta.get("currentTradingPeriod") or {}
+    windows = []
+    for phase in ("pre", "post"):
+        session = current.get(phase) or {}
+        start, end = session.get("start"), session.get("end")
+        if type(start) is int and type(end) is int and end > start:
+            windows.append({"phase": phase, "start": start, "end": end})
+    return windows
+
+
+def extended_quote(bars, meta, now):
+    window = next((window for window in meta["extendedWindows"] if window["start"] <= now < window["end"]), None)
+    if not window:
+        return None
+    start = window["start"]
+    last = next((bar for bar in reversed(bars) if start <= bar[0] <= now and bar[6] == window["phase"]), None)
+    if not last or now - last[0] >= 2*HOUR:
+        return None
+    if start - 7*24*HOUR <= meta["asOf"] <= start:
+        reference = meta["price"]
+    else:
+        reference = next((bar[4] for bar in reversed(bars) if bar[0] < start and not bar[6]), None)
+    if reference is None or reference <= 0:
+        return None
+    return {**window, "time": last[0], "percent": (last[4] - reference) / reference * 100}
+
+
 def extract_bars(market, interval):
     meta = market.get("meta") or {}
     if meta.get("dataGranularity") != interval:
@@ -82,6 +110,7 @@ def extract_bars(market, interval):
         "symbol": meta.get("symbol"),
         "price": price if isinstance(price, (int, float)) and math.isfinite(price) else bars[-1][4],
         "asOf": meta.get("regularMarketTime") or bars[-1][0],
+        "extendedWindows": current_extended_windows(meta) if interval == "1h" else [],
     }
 
 
@@ -161,6 +190,10 @@ class TradingService:
                             item.update(symbol=meta["symbol"], price=meta["price"], currency=meta["currency"],
                                         change=meta.get("change"), changePercent=meta.get("changePercent"))
                             item["name"] = item["name"] or meta["name"]
+                            quote = meta.get("extendedQuote")
+                            now = time.time()
+                            if quote and quote["start"] <= now < quote["end"] and now - quote["time"] < 2*HOUR:
+                                item.update(pmPercent=quote["percent"], pmPhase=quote["phase"])
         return sorted(instruments.values(), key=lambda item: item["identifier"])
 
     def watch(self, user_id, identifier, remove=False):
@@ -188,7 +221,12 @@ class TradingService:
             row = db.execute("SELECT * FROM trading_history WHERE identifier=? AND interval=?", (identifier, interval)).fetchone()
             now = int(time.time())
             previous_meta = json.loads(row["metadata"]) if row and row["metadata"] else {}
-            needs_summary = interval == "1h" and previous_meta and "change" not in previous_meta
+            needs_summary = interval == "1h" and previous_meta and (
+                "change" not in previous_meta or "extendedWindows" not in previous_meta
+            )
+            if interval == "1h" and any(window["start"] <= now < window["end"]
+                                         for window in previous_meta.get("extendedWindows", [])):
+                refresh_after = min(refresh_after, 300)
             if row and now - row["attempted_at"] < refresh_after:
                 if not needs_summary or row["attempted_at"] != row["updated_at"]:
                     return row
@@ -210,6 +248,7 @@ class TradingService:
                         bars = sorted((bar for bar in combined.values() if bar[0] >= oldest), key=lambda bar: bar[0])
                 if interval == "1h":
                     meta.update(session_change(bars, meta))
+                    meta["extendedQuote"] = extended_quote(bars, meta, now)
                     logo_checked = previous_meta.get("logoChecked", 0)
                     if self.refresh_logo and now - logo_checked >= 24*HOUR:
                         try:
@@ -301,4 +340,4 @@ class TradingService:
                 refresh()
             except Exception:
                 logging.exception("Actualisation de la liste de cotations")
-            time.sleep(max(1, HOUR - (time.monotonic()-started)))
+            time.sleep(max(1, 300 - (time.monotonic()-started)))

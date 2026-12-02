@@ -2,6 +2,8 @@ import {
   CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, TickMarkType, createChart
 } from './vendor/lightweight-charts-5.2.0.mjs';
 import { calculateTrend, trendLines } from './trading-indicators.js?v=20261202-archive';
+import { mountWatchlist } from './trading-watchlist.js?v=20261202-workspace';
+import { mountResistance } from './trading-drawings.js?v=20261202-workspace';
 
 const $ = selector => document.querySelector(selector);
 const chartHost = $('#marketCanvas');
@@ -13,6 +15,8 @@ const palette = {
   up: '#16886d', down: '#d34c5b', pre: '#8763bd', post: '#b4782c'
 };
 let instruments = [];
+let folders = [];
+let preferencesLoaded = false;
 let selected = '';
 let period = '1h';
 let data;
@@ -134,77 +138,36 @@ function logo(item, container = el('span', null, 'market-logo')) {
   return container;
 }
 
+const watchlist = mountWatchlist({
+  list:$('#marketWatch'),rootDrop:$('#watchRootDrop'),status:$('#watchStatus'),
+  api,logo,select,reload:loadWatchlist,applyState:applyWatchState,decimal,signedText,percentText,direction
+});
 function renderWatchlist() {
-  const list = $('#marketWatch');
-  const scroll = list.closest('.watch-scroll');
-  const scrollPosition = scroll.scrollTop;
-  const focused = document.activeElement?.dataset.instrument;
-  list.replaceChildren();
-  for (const item of instruments) {
-    const row = el('tr');
-    const active = item.identifier === selected;
-    if (active) row.classList.add('market-selected');
-    const button = el('button', null, 'watch-instrument');
-    button.type = 'button';
-    button.dataset.instrument = item.identifier;
-    button.setAttribute('aria-current', String(active));
-    button.title = [item.name, item.identifier, ...item.sources].filter(Boolean).join(' · ');
-    const identity = el('span');
-    const symbol = item.symbol || item.identifier;
-    const detail = item.name && item.name !== symbol ? item.name : item.identifier;
-    identity.append(el('strong', symbol), el('small', detail));
-    button.append(logo(item), identity);
-    button.addEventListener('click', () => select(item.identifier));
-    const first = el('td');
-    first.append(button);
-    const price = el('td', Number.isFinite(item.price) ? decimal.format(item.price) : '—', 'watch-money');
-    if (item.currency) price.append(el('small', item.currency));
-    const actions = el('td');
-    const remove = el('button', null, 'watch-remove');
-    remove.type = 'button';
-    remove.setAttribute('aria-label', `Retirer ${item.identifier} de la liste de suivi`);
-    remove.title = 'Retirer de la liste de suivi';
-    remove.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>';
-    remove.addEventListener('click', async () => {
-      if (!window.confirm(`Retirer ${symbol} (${item.identifier}) de la liste de suivi ? Les positions du portefeuille seront conservées.`)) return;
-      remove.disabled = true;
-      $('#watchStatus').textContent = '';
-      try {
-        await api('/api/trading/watchlist', { identifier: item.identifier, remove: true });
-        await loadWatchlist();
-        $('#watchStatus').textContent = `${symbol} retiré. Tu peux le rajouter avec « + ».`;
-      } catch (error) {
-        $('#watchStatus').textContent = error.message;
-        remove.disabled = false;
-      }
-    });
-    actions.append(remove);
-    row.append(first, price, el('td', signedText(item.change), direction(item.change)),
-      el('td', percentText(item.changePercent), direction(item.changePercent)), actions);
-    row.addEventListener('click', event => { if (!event.target.closest('button')) select(item.identifier); });
-    list.append(row);
-    if (focused === item.identifier) button.focus({ preventScroll: true });
+  watchlist.render(instruments,folders,selected);
+}
+function applyWatchState(state) {
+  instruments = state.instruments;
+  folders = state.folders || [];
+  if (!preferencesLoaded) {
+    preferencesLoaded = true;
+    trendVisible = Boolean(state.trend);
+    $('#marketTrend').setAttribute('aria-pressed', String(trendVisible));
+    $('#marketTrend').disabled = false;
   }
-  if (!instruments.length) {
-    const row = el('tr');
-    const cell = el('td', 'Aucun instrument suivi.');
-    cell.colSpan = 5;
-    row.append(cell);
-    list.append(row);
-  }
-  scroll.scrollTop = scrollPosition;
+  renderWatchlist();
 }
 
 async function loadWatchlist(preferred) {
   const token = ++listRequest;
   const result = await api('/api/trading');
   if (token !== listRequest) return;
-  instruments = result.instruments;
+  applyWatchState(result);
   const next = instruments.find(item => item.identifier === (preferred || selected)) || instruments[0];
   if (next) await select(next.identifier, next.identifier === selected && Boolean(data));
   else {
     chartRequest++;
     selected = '';
+    resistance.load('');
     data = undefined;
     replaceCandles(undefined, false);
     ruler.clear();
@@ -260,6 +223,7 @@ async function select(identifier, preserveView = false) {
   const previouslyArchived = preserveView && data?.archiveLoaded;
   $('#marketArchiveStatus').textContent = '';
   selected = identifier;
+  resistance.load(identifier);
   archiveRequest = null;
   archiveRetryAt = 0;
   trendRequest++;
@@ -648,15 +612,28 @@ $('#marketVolume').addEventListener('click', event => {
   series.priceScale().applyOptions({ scaleMargins: { top: 0.13, bottom: volumeVisible ? 0.24 : 0.09 } });
   renderReadout(candles.at(-1));
 });
-$('#marketTrend').addEventListener('click', event => {
+$('#marketTrend').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const previous = trendVisible;
   trendVisible = !trendVisible;
-  event.currentTarget.setAttribute('aria-pressed', String(trendVisible));
+  button.disabled = true;
+  button.setAttribute('aria-pressed', String(trendVisible));
   if (!trendVisible) {
     trendRequest++;
     trendLoading = false;
   }
   updateTrend();
   if (trendVisible) loadTrendData();
+  try {
+    await api('/api/trading/preferences', {trend:trendVisible});
+  } catch (error) {
+    trendRequest++;
+    trendLoading = false;
+    trendVisible = previous;
+    button.setAttribute('aria-pressed', String(previous));
+    updateTrend();
+    $('#marketArchiveStatus').textContent = 'Préférence Jell Trend non enregistrée : ' + error.message;
+  } finally { button.disabled = false; }
 });
 $('#marketExtended').addEventListener('click', event => {
   extended = !extended;
@@ -664,15 +641,34 @@ $('#marketExtended').addEventListener('click', event => {
   if (selected) select(selected);
 });
 $('#marketMeasure').addEventListener('click', event => {
+  if (resistance.active) resistance.setActive(false);
   measureActive = !measureActive;
   measureGesture = null;
   event.currentTarget.setAttribute('aria-pressed', String(measureActive));
   $('#marketSideLabel').hidden = !measureActive;
   chartHost.classList.toggle('market-measuring', measureActive);
-  chart.applyOptions({ handleScroll: { pressedMouseMove: !measureActive } });
+  chart.applyOptions({ handleScroll: { pressedMouseMove: !measureActive, horzTouchDrag: !measureActive } });
   ruler.clear();
 });
 $('#marketSide').addEventListener('change', () => ruler.update());
+const resistance = mountResistance({
+  chart,series,host:chartHost,button:$('#marketResistance'),status:$('#marketDrawingStatus'),
+  removeButton:$('#marketDeleteZone'),api,pricePoint:chartPointer,currentCandles:()=>candles,
+  measuring:()=>measureActive,
+  onMode(active) {
+    if (active && measureActive) {
+      measureActive = false;
+      measureGesture = null;
+      $('#marketMeasure').setAttribute('aria-pressed','false');
+      $('#marketSideLabel').hidden = true;
+      chartHost.classList.remove('market-measuring');
+      ruler.clear();
+    }
+    const navigate = !active && !measureActive;
+    chart.applyOptions({handleScroll:{pressedMouseMove:navigate,horzTouchDrag:navigate}});
+  }
+});
+$('#watchNewFolder').addEventListener('click', watchlist.newFolder);
 $('#watchToggle').addEventListener('click', event => {
   const form = $('#watchForm');
   form.hidden = !form.hidden;
@@ -709,3 +705,11 @@ api('/api/auth/me').then(({ user }) => {
   refresh();
 }).catch(error => { $('#marketStatus').textContent = error.message; });
 setInterval(refresh, 3600_000);
+setInterval(async () => {
+  if (!preferencesLoaded || watchlist.busy || document.hidden) return;
+  const token = listRequest;
+  try {
+    const state = await api('/api/trading');
+    if (token === listRequest && !watchlist.busy) applyWatchState(state);
+  } catch { /* The displayed list remains usable during a connection interruption. */ }
+}, 60_000);

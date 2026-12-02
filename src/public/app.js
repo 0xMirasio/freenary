@@ -1,5 +1,5 @@
 import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261202-shared-performance';
-import { createPositionTable } from '/positions.js?v=20261202-shared-performance';
+import { createPositionTable } from '/positions.js?v=20261202-workspace';
 import { nativePriceOnlyMarkup } from '/quotes.js?v=20261202-shared-performance';
 import { renderPerformanceSummary } from '/stats.js?v=20261202-operation-history-v1';
 const euro = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
