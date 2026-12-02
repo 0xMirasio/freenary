@@ -52,8 +52,9 @@ html[data-theme] .market-logo,html[data-theme] .asset-icon img{background:#fff}
 .danger-button:hover{filter:brightness(1.08)}
 .profile-actions{display:flex;gap:10px;flex-wrap:wrap}
 
-.sync-spinner{display:inline-grid;place-items:center;width:30px;height:30px;color:var(--accent);margin-right:2px}
+.sync-spinner{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 10px 0 7px;border-radius:999px;background:var(--s2);color:var(--accent);font-size:12px;font-weight:600;margin-right:4px}.sync-label{color:var(--muted)}@media(max-width:700px){.sync-label{display:none}}
 .sync-spinner[hidden]{display:none}
-.sync-spinner svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;animation:sync-spin 0.9s linear infinite}
+.sync-spinner svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;animation:sync-spin 0.9s linear infinite}
 @keyframes sync-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.sync-spinner svg{animation-duration:2.4s}}
+#refreshButton.is-syncing{animation:sync-spin .9s linear infinite;pointer-events:none}

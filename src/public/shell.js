@@ -183,10 +183,24 @@ function renderAccount() {
 
 /* ---------- sync indicator: a small arrow that spins while the server refreshes data ---------- */
 const SYNC_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v4.6h-4.6"/></svg>';
-let syncCount = 0, syncNode = null;
+let syncCount = 0, syncNode = null, syncShownAt = 0, syncTimer = 0;
+const SYNC_MIN_MS = 1200; // keep the arrow visible long enough to be noticed even when the server answers instantly
+function syncPaint(active) {
+  if (syncNode) syncNode.hidden = !active;
+  document.querySelector('#refreshButton')?.classList.toggle('is-syncing', active);
+}
 window.freenarySync = {
-  start() { syncCount++; if (syncNode) syncNode.hidden = false; },
-  end() { syncCount = Math.max(0, syncCount - 1); if (syncNode && !syncCount) syncNode.hidden = true; },
+  start() {
+    syncCount++; clearTimeout(syncTimer);
+    if (syncCount === 1) syncShownAt = Date.now();
+    syncPaint(true);
+  },
+  end() {
+    syncCount = Math.max(0, syncCount - 1);
+    if (syncCount) return;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => { if (!syncCount) syncPaint(false); }, Math.max(0, SYNC_MIN_MS - (Date.now() - syncShownAt)));
+  },
   async track(promise) { this.start(); try { return await promise; } finally { this.end(); } }
 };
 
@@ -201,6 +215,7 @@ function mount() {
     return;
   }
   syncNode = el('span', { class: 'sync-spinner', role: 'status', title: 'Synchronisation…', 'aria-label': 'Synchronisation…', html: SYNC_ICON });
+  syncNode.append(el('span', { class: 'sync-label' }, 'Synchronisation…'));
   syncNode.hidden = syncCount === 0;
   actions.prepend(syncNode);
   avatar = $('.avatar', actions);
