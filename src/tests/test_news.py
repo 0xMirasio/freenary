@@ -74,6 +74,20 @@ class NewsTests(unittest.TestCase):
         self.assertEqual(self.call('/api/news/delete-article', {'id': only['articles'][0]['id']}, 'bob')[0], 400)
         self.assertEqual(self.call('/api/news/delete-article', {'id': only['articles'][0]['id']}, 'alice')[0], 200)
 
+    def test_score_sentiment_and_prompt_template(self):
+        token = self.call('/api/news/tokens', {'name': 'k'}, 'alice')[1]
+        base = {'isin': 'FR1', 'title': 'T', 'content': 'c'}
+        for bad in ({'score': 0}, {'score': 6}, {'score': '4'}, {'score': True}, {'sentiment': 'up'}):
+            self.assertEqual(self.call('/api/news/articles', {**base, **bad}, token=token['token'])[0], 400)
+        self.call('/api/news/articles', {**base, 'score': 5, 'sentiment': 'bearish'}, token=token['token'])
+        self.call('/api/news/articles', {**base, 'title': 'D'}, token=token['token'])
+        items = self.call('/api/news', cookie='alice')[1]['articles']
+        self.assertEqual({(a['title'], a['score'], a['sentiment']) for a in items}, {('T', 5, 'bearish'), ('D', 3, 'neutral')})
+        prompt = self.call('/api/news/prompt', {'tokenId': token['id'], 'identifiers': ['FR1', 'US2'], 'interval': '1440'}, 'alice')[1]['prompt']
+        self.assertNotIn('{{', prompt)
+        for expected in ('bullish', 'Bearer ' + token['token'], '(2)', '- FR1', '- US2', 'toutes les'):
+            self.assertIn(expected, prompt.replace('Toutes', 'toutes'))
+
     def test_validation(self):
         token = self.call('/api/news/tokens', {'name': 'k'}, 'alice')[1]['token']
         for bad in ({'isin': 'bad isin', 'title': 't', 'content': 'c'}, {'isin': 'FR1', 'title': '', 'content': 'c'},

@@ -127,14 +127,20 @@ async function loadArticles() {
   const list = $('#newsList'); list.replaceChildren();
   if (!data.articles.length) list.append(node('p', 'Aucune actualité reçue pour le moment. Générez le prompt et planifiez-le pour alimenter ce flux.', 'muted'));
   for (const article of data.articles) {
-    const item = node('article', null, 'news-item'), meta = node('div', null, 'news-meta');
+    const sentiment = ['bullish', 'bearish'].includes(article.sentiment) ? article.sentiment : 'neutral';
+    const score = Math.min(5, Math.max(1, Number(article.score) || 3));
+    const item = node('article', null, `news-item news-${sentiment} news-score-${score}`), meta = node('div', null, 'news-meta');
     const remove = node('button', 'Supprimer', 'news-delete'); remove.type = 'button';
     remove.addEventListener('click', async () => {
       if (!confirm('Supprimer cette actualité ?')) return;
       try { await api('/api/news/delete-article', { id: article.id }); await Promise.all([loadArticles(), loadConfig()]); } catch (error) { message(error.message, true); }
     });
-    meta.append(node('span', article.identifier, 'news-tag'), node('span', dateFormat.format(new Date(article.createdAt * 1000))), node('span', '· ' + article.source), remove);
-    item.append(meta, node('h3', article.title), renderMarkdown(article.content)); list.append(item);
+    const label = { bullish: '▲ Bullish', neutral: '● Neutre', bearish: '▼ Bearish' }[sentiment];
+    meta.append(node('span', article.identifier, 'news-tag'), node('span', label, 'news-sentiment'), node('span', dateFormat.format(new Date(article.createdAt * 1000))), node('span', '· ' + article.source), remove);
+    const heading = node('h3'), stars = node('span', '★'.repeat(score) + '☆'.repeat(5 - score), 'news-stars');
+    stars.title = `Importance ${score}/5`; stars.setAttribute('aria-label', stars.title);
+    heading.append(stars, document.createTextNode(' ' + article.title));
+    item.append(meta, heading, renderMarkdown(article.content)); list.append(item);
   }
   pagination(data.page, data.pages);
 }

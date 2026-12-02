@@ -1,5 +1,6 @@
 """News feed: per-user API tokens, tracked ISINs, article storage and the scheduled-task prompt."""
 import hashlib
+from pathlib import Path
 import hmac
 import secrets
 import time
@@ -7,6 +8,8 @@ from contextlib import closing
 
 from paper import identifier_value
 
+PROMPT_TEMPLATE = (Path(__file__).with_name("news_prompt.md")).read_text(encoding="utf-8")
+SENTIMENTS = ("bullish", "neutral", "bearish")
 PAGE_SIZE = 50
 MAX_TOKENS = 10
 MAX_TRACKED = 100
@@ -38,6 +41,8 @@ CREATE TABLE IF NOT EXISTS news_articles (
     source TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     fingerprint TEXT NOT NULL,
+    score INTEGER NOT NULL DEFAULT 3,
+    sentiment TEXT NOT NULL DEFAULT 'neutral',
     UNIQUE (user_id, fingerprint)
 );
 CREATE INDEX IF NOT EXISTS news_articles_user_date ON news_articles(user_id, created_at DESC, id DESC);
@@ -45,6 +50,14 @@ CREATE INDEX IF NOT EXISTS news_articles_instrument ON news_articles(user_id, id
 """
 
 INTERVALS = {"15": "15 minutes", "30": "30 minutes", "60": "heure", "180": "3 heures", "1440": "jour"}
+
+
+def migrate(db):
+    columns = {row[1] for row in db.execute("PRAGMA table_info(news_articles)")}
+    if "score" not in columns:
+        db.execute("ALTER TABLE news_articles ADD COLUMN score INTEGER NOT NULL DEFAULT 3")
+    if "sentiment" not in columns:
+        db.execute("ALTER TABLE news_articles ADD COLUMN sentiment TEXT NOT NULL DEFAULT 'neutral'")
 
 
 def token_digest(token):
@@ -123,9 +136,14 @@ class NewsService:
             row = db.execute("SELECT name,token FROM news_tokens WHERE id=? AND user_id=?", (token_id, user_id)).fetchone()
         if not row:
             raise ValueError("Choisissez un token.")
-        lines = "\n".join(f"- {identifier}" + (f" ({names[identifier]})" if names.get(identifier) else "") for identifier in values)
-        return PROMPT.format(interval=INTERVALS[interval], lines=lines, url=base_url.rstrip("/") + "/api/news/articles",
-                             token=row["token"], example=values[0], limit=MAX_CONTENT, title_limit=MAX_TITLE)
+        lines = "\n".join(f"- {identifier}" + (f" — {names[identifier]}" if names.get(identifier) else "") for identifier in values)
+        replacements = {"FREQ": INTERVALS[interval], "COUNT": str(len(values)), "COMPANIES": lines,
+                        "URL": base_url.rstrip("/") + "/api/news/articles", "TOKEN": row["token"], "EXAMPLE": values[0],
+                        "TITLE_LIMIT": str(MAX_TITLE), "CONTENT_LIMIT": f"{MAX_CONTENT:,}".replace(",", " "), "BATCH": str(MAX_BATCH)}
+        text = PROMPT_TEMPLATE
+        for key, value in replacements.items():
+            text = text.replace("{{" + key + "}}", value)
+        return text
 
     # ---- ingestion (bearer token) ----
     def authenticate(self, token):
@@ -150,14 +168,20 @@ class NewsService:
             identifier = identifier_value(item.get("isin") or item.get("identifier"))
             title = clean_text(item.get("title"), "Titre", MAX_TITLE)
             content = clean_text(item.get("content"), "Contenu", MAX_CONTENT)
-            parsed.append((identifier, title, content))
+            score = item.get("score", 3)
+            if isinstance(score, bool) or not isinstance(score, int) or not 1 <= score <= 5:
+                raise ValueError("Score invalide : entier de 1 à 5.")
+            sentiment = item.get("sentiment", "neutral")
+            if sentiment not in SENTIMENTS:
+                raise ValueError("Orientation invalide : bullish, neutral ou bearish.")
+            parsed.append((identifier, title, content, score, sentiment))
         created = duplicates = 0
         now = int(time.time())
         with closing(self.connect()) as db, db:
-            for identifier, title, content in parsed:
+            for identifier, title, content, score, sentiment in parsed:
                 fingerprint = hashlib.sha256(f"{identifier}\n{title.lower()}".encode()).hexdigest()
-                cursor = db.execute("INSERT OR IGNORE INTO news_articles(user_id,identifier,title,content,source,created_at,fingerprint) VALUES (?,?,?,?,?,?,?)",
-                                    (auth["user_id"], identifier, title, content, auth["source"], now, fingerprint))
+                cursor = db.execute("INSERT OR IGNORE INTO news_articles(user_id,identifier,title,content,source,created_at,fingerprint,score,sentiment) VALUES (?,?,?,?,?,?,?,?,?)",
+                                    (auth["user_id"], identifier, title, content, auth["source"], now, fingerprint, score, sentiment))
                 created += cursor.rowcount
                 duplicates += 1 - cursor.rowcount
         return {"created": created, "duplicates": duplicates}
@@ -176,10 +200,11 @@ class NewsService:
             total = db.execute(f"SELECT COUNT(*) FROM news_articles WHERE {where}", args).fetchone()[0]
             pages = max(1, -(-total // PAGE_SIZE))
             page = min(page, pages)
-            rows = db.execute(f"SELECT id,identifier,title,content,source,created_at FROM news_articles WHERE {where} "
+            rows = db.execute(f"SELECT id,identifier,title,content,source,created_at,score,sentiment FROM news_articles WHERE {where} "
                               "ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?", args + [PAGE_SIZE, (page - 1) * PAGE_SIZE])
             articles = [{"id": row["id"], "identifier": row["identifier"], "title": row["title"], "content": row["content"],
-                         "source": row["source"], "createdAt": row["created_at"]} for row in rows]
+                         "source": row["source"], "createdAt": row["created_at"],
+                         "score": row["score"], "sentiment": row["sentiment"]} for row in rows]
         return {"articles": articles, "page": page, "pages": pages, "total": total, "pageSize": PAGE_SIZE}
 
     def delete_article(self, user_id, article_id):
@@ -187,37 +212,3 @@ class NewsService:
             if not db.execute("DELETE FROM news_articles WHERE id=? AND user_id=?", (article_id, user_id)).rowcount:
                 raise ValueError("Actualité introuvable.")
 
-
-PROMPT = """Tu es un veilleur d’actualités financières. À chaque exécution (fréquence : toutes les {interval}), recherche sur le web les actualités les plus récentes et réellement nouvelles concernant les valeurs suivantes (ISIN) :
-
-{lines}
-
-## Règles de recherche
-- Utilise des sources fiables et datées (communiqués officiels, presse financière, résultats, dividendes, opérations de capital, changements de recommandation, événements réglementaires).
-- Ne retiens que les informations publiées depuis ta dernière exécution. S’il n’y a rien de nouveau pour une valeur, n’envoie rien pour elle.
-- Ne retiens que les actualités MAJEURES et utiles à un investisseur : résultats financiers, relèvement ou abaissement de prévisions, dividendes, opérations de capital, fusions-acquisitions, changement de direction, décisions réglementaires ou judiciaires, mouvements de cours significatifs avec leur cause, changement de recommandation d’un acteur important.
-- N’envoie RIEN si l’actualité est mineure, anecdotique, redondante, purement promotionnelle ou sans impact probable sur la valeur (simple commentaire de marché, article de blog, répétition d’une information déjà envoyée). En cas de doute sur l’importance, ne l’envoie pas.
-- Il est normal et attendu qu’une exécution n’envoie aucun article : dans ce cas, n’effectue aucune requête et termine sans rien publier.
-- Pas de rumeurs non sourcées, pas de conseils d’investissement, pas d’invention : reste factuel.
-- Rédige en français.
-
-## Format de chaque actualité
-- `isin` : l’ISIN de la liste ci-dessus concerné par l’actualité (exactement tel qu’indiqué).
-- `title` : titre court et explicite ({title_limit} caractères maximum).
-- `content` : descriptif de l’actualité en texte uniquement au format Markdown (paragraphes, listes à puces, **gras** autorisés ; ni image, ni HTML, ni lien obligatoire ; {limit} caractères maximum). Termine par la source et la date de publication.
-
-## Procédure d’envoi
-Pour chaque actualité (ou en lot via `articles`, 20 maximum par requête), envoie une requête HTTP POST :
-
-```
-curl -sS -X POST "{url}" \\
-  -H "Authorization: Bearer {token}" \\
-  -H "Content-Type: application/json" \\
-  -d '{{"isin":"{example}","title":"Titre de l’actualité","content":"Descriptif en **Markdown**.\\n\\n- point clé\\n\\nSource : Nom du média, 02/12/2026"}}'
-```
-
-Envoi en lot : `{{"articles":[{{"isin":"...","title":"...","content":"..."}}]}}`.
-
-Réponse attendue : `{{"created":1,"duplicates":0}}`. Un doublon (même ISIN et même titre) est ignoré sans erreur. En cas d’erreur HTTP 400, corrige le contenu et renvoie ; en cas de 401, arrête-toi et signale que le token est invalide.
-N’envoie jamais ce token ailleurs que vers l’URL ci-dessus.
-"""

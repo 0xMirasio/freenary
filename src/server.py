@@ -19,7 +19,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
-from news import SCHEMA as NEWS_SCHEMA, NewsService
+from news import SCHEMA as NEWS_SCHEMA, NewsService, migrate as migrate_news
 from paper import PAPER_SCHEMA, PaperService, compare_series, identifier_value, positive_number, migrate_paper
 from trading import SCHEMA as TRADING_SCHEMA, TradingService
 from trading_workspace import SCHEMA as WORKSPACE_SCHEMA, TradingWorkspace
@@ -110,6 +110,7 @@ def init_state():
         db.executescript(TRADING_SCHEMA)
         db.executescript(WORKSPACE_SCHEMA)
         db.executescript(NEWS_SCHEMA)
+        migrate_news(db)
         migrate_paper(db)
         test_user = db.execute("SELECT id FROM users WHERE email='user'").fetchone()
         if not test_user:
