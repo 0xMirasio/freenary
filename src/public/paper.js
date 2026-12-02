@@ -1,12 +1,13 @@
-import { createPositionTable } from '/positions.js?v=20261202-operation-history-v1';
-import { formatNativePrice, nativeQuoteMarkup } from '/quotes.js?v=20261202-operation-history-v1';
-import { renderPerformanceSummary } from '/stats.js?v=20261202-operation-history-v1';
+import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261202-shared-performance';
+import { createPositionTable } from '/positions.js?v=20261202-shared-performance';
+import { formatNativePrice } from '/quotes.js?v=20261202-shared-performance';
+import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=20261202-operation-history-v1';
 import { comparisonPeriods, comparisonSeriesForPeriod } from '/comparison.js?v=20261202-operation-history-v1';
 
 const $ = selector => document.querySelector(selector);
 const money = new Intl.NumberFormat('fr-FR', { style:'currency', currency:'EUR', maximumFractionDigits:2 });
-const dollars = new Intl.NumberFormat('fr-FR', { style:'currency', currency:'USD', currencyDisplay:'code', maximumFractionDigits:4 });
-const number = new Intl.NumberFormat('fr-FR', { maximumFractionDigits:6 });
+const dollars = new Intl.NumberFormat('fr-FR', { style:'currency', currency:'USD', currencyDisplay:'code', maximumFractionDigits:2 });
+const number = new Intl.NumberFormat('fr-FR', { maximumFractionDigits:2 });
 const escape = value => String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const signed = value => `${value>=0?'+':'−'}${money.format(Math.abs(value))}`;
 const pct = value => Number.isFinite(value) ? `${value>=0?'+':''}${number.format(value)} %` : '—';
@@ -73,8 +74,15 @@ function drawChart(svg, series, lines) {
   svg.innerHTML=html;
 }
 
+const virtualPerformance = $('#portfolioPerformance') ? mountPortfolioPerformance($('#portfolioPerformance'), {
+  fractionDigits: 2,
+  resetId: 'resetPaperGraph',
+  emptyMessage: 'Aucun historique virtuel disponible sur cette période'
+}) : null;
+
 const virtualTable = document.body.dataset.page==='virtual'?createPositionTable({
   table:$('#virtualPositionsTable'),body:$('#virtualPositions'),search:$('#virtualSearchInput'),groupButton:$('#virtualGroupToggle'),variationSelect:$('#virtualVariationSelect'),
+  priceDigits:2, quantityDigits:2,
   emptyText:'Votre portefeuille virtuel est vide. Simulez un achat pour ajouter une position.',
   actions:p=>`<div class="position-row-actions"><button type="button" class="soft-button edit-position" data-index="${p.originalIndex}">Modifier</button><button type="button" class="soft-button sell-position" data-index="${p.originalIndex}">Supprimer / vendre</button></div>`,
   onAction:event=>{const button=event.target.closest('.edit-position,.sell-position');if(button)openPosition(data.positions[Number(button.dataset.index)],button.classList.contains('edit-position')?'edit':'sell');}
@@ -86,7 +94,13 @@ function renderVirtual() {
   $('#resetSimulationButton').hidden=!exists;
   if(!exists) return;
   $('#resetPaperGraph').disabled=false;
-  $('#paperValue').textContent=money.format(data.value);
+  const {total} = performanceSummary(data.positions);
+  virtualPerformance.update({
+    series: data.series,
+    value: data.value,
+    latentGain: total.gain,
+    latentGainPercent: total.percent
+  });
   $('#paperCash').textContent=money.format(data.account.cash);
   $('#paperGain').textContent=signed(data.gain);
   $('#paperGainPercent').textContent=pct(data.gainPercent);
@@ -102,7 +116,6 @@ function renderVirtual() {
   $('#tradeHistory').innerHTML=operations.length?operations.map(t=>`<tr><td>${date(t.recorded_at)}</td><td><span class="trade-side ${t.side==='buy'?'buy':'sell'}">${t.side==='buy'?'Achat':t.side==='edit'?'Correction':'Vente'}</span></td><td>${escape(t.identifier)}<small class="table-note">${escape(t.group_name||'Virtuel')}</small></td><td>${number.format(t.shares)}</td><td>${journalPrice(t)}${t.side==='edit'?'<small class="table-note">Nouveau PRU</small>':''}</td><td>${t.currency==='USD'?dollars.format(t.shares*t.original_price)+'<small class="table-note">'+money.format(t.shares*t.price)+'</small>':money.format(t.shares*t.price)}${t.side==='edit'?'<small class="table-note">Coût corrigé, sans flux</small>':''}</td></tr>`).join(''):'<tr><td colspan="6" class="empty-paper">Vos opérations simulées et corrections apparaîtront ici.</td></tr>';
   const nav=$('#virtualTradePages');nav.innerHTML=pages>1?`<button type="button" data-page="${Math.max(1,historyPage-1)}" ${historyPage===1?'disabled':''}>←</button>${Array.from({length:pages},(_,i)=>i+1).filter(p=>p===1||p===pages||Math.abs(p-historyPage)<=1).map((p,i,a)=>`${i&&p-a[i-1]>1?'<span>…</span>':''}<button type="button" data-page="${p}" class="${p===historyPage?'active':''}" ${p===historyPage?'aria-current="page"':''}>${p}</button>`).join('')}<button type="button" data-page="${Math.min(pages,historyPage+1)}" ${historyPage===pages?'disabled':''}>→</button>`:'';
   nav.onclick=event=>{const button=event.target.closest('[data-page]');if(button&&!button.disabled){historyPage=Number(button.dataset.page);renderVirtual();}};
-  drawChart($('#paperChart'),data.series,[{key:'value',color:'#e89d4c'}]);
   renderPerformanceSummary(data.positions,$('#performanceSummary'));
 
 }
@@ -203,7 +216,7 @@ async function lookupTrackerQuote(explicit = false, requestedEditVersion = trade
       form.elements.fxRate.value=usd?quote.fxRate:'';
       form.elements.price.value=(quote.currency===currency?quote.originalPrice:quote.priceEur).toFixed(6);
     }
-    $('#quoteStatus').textContent=`${quote.name} · ${quote.identifier} · ${formatNativePrice(quote.originalPrice,quote.currency)}${quote.currency!=='EUR'?' ≈ '+money.format(quote.priceEur):''}${quote.quotedAt?' · cours du '+date(quote.quotedAt*1000):''}. ${quote.currency==='EUR'||quote.currency==='USD'?'Devise de cotation détectée.':'Saisie de simulation convertie en EUR.'} Prix modifiable pour la simulation.`;
+    $('#quoteStatus').textContent=`${quote.name} · ${quote.identifier} · ${formatNativePrice(quote.originalPrice,quote.currency,'code',2)}${quote.currency!=='EUR'?' ≈ '+money.format(quote.priceEur):''}${quote.quotedAt?' · cours du '+date(quote.quotedAt*1000):''}. ${quote.currency==='EUR'||quote.currency==='USD'?'Devise de cotation détectée.':'Saisie de simulation convertie en EUR.'} Prix modifiable pour la simulation.`;
     updateTradePreview();
   } catch(error) {
     if(error.name==='AbortError'||sequence!==quoteSequence)return;

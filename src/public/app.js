@@ -1,5 +1,6 @@
-import { createPositionTable } from '/positions.js?v=20261202-operation-history-v1';
-import { nativePriceOnlyMarkup } from '/quotes.js?v=20261202-operation-history-v1';
+import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261202-shared-performance';
+import { createPositionTable } from '/positions.js?v=20261202-shared-performance';
+import { nativePriceOnlyMarkup } from '/quotes.js?v=20261202-shared-performance';
 import { renderPerformanceSummary } from '/stats.js?v=20261202-operation-history-v1';
 const euro = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 const operationEuros = new Intl.NumberFormat('fr-FR', {style:'currency',currency:'EUR',maximumFractionDigits:4});
@@ -8,10 +9,8 @@ const dollars = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'U
 const decimal = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
 const compact = new Intl.NumberFormat('fr-FR', { notation: 'compact', maximumFractionDigits: 1 });
 const colors = ['#839ef6','#e78acb','#eaa65b','#aa8cf2','#5fc4a5','#e56c66','#78b9d2','#d4bd5d'];
-const periods = { '1d': ['sur 1 jour', 864e5], '7d': ['sur 7 jours', 7*864e5], '1m': ['sur 1 mois', 30*864e5], '3m': ['sur 3 mois', 91*864e5], '6m': ['sur 6 mois', 183*864e5], ytd: ['depuis janvier', 'ytd'], '1y': ['sur 1 an', 365*864e5], all: ['depuis le début', Infinity] };
 let portfolio;
 let currentUser;
-let selectedRange = '1d';
 const allocationSelection = { group: null, sector: null };
 
 const $ = selector => document.querySelector(selector);
@@ -54,36 +53,7 @@ function renderAllocation(kind,items,total) {
   renderLegend($(`#${prefix}Legend`),items,total,kind);
 }
 
-function filteredSeries() {
-  const series = portfolio.series || [];
-  const now = Date.now();
-  const period = periods[selectedRange][1];
-  let start = period === 'ytd' ? new Date(new Date().getFullYear(),0,1).getTime() : period === Infinity ? 0 : now-period;
-  let result = series.filter(point => point.time >= start);
-  return result;
-}
-
-function drawChart() {
-  $('#chartTooltip').hidden = true;
-  const svg = $('#mainChart');
-  const series = filteredSeries();
-  if (series.length < 2) {svg.setAttribute('viewBox','0 0 800 260');svg.innerHTML=series.length?'<line x1="70" y1="160" x2="730" y2="160" stroke="#eceeea" stroke-dasharray="4 5"/><circle cx="400" cy="160" r="5" fill="#e89d4c"/><text x="400" y="205" text-anchor="middle" fill="#8d938f" font-size="12">Le suivi commence avec la valeur enregistrée aujourd’hui</text>':'<text x="400" y="135" text-anchor="middle" fill="#8d938f" font-size="12">Importez un CSV pour commencer le suivi</text>';$('#rangeGain').textContent=euro.format(0);$('#rangePercent').textContent=pct(0);$('#periodLabel').textContent=periods[selectedRange][0];return;}
-  const w = svg.clientWidth || 800, h = svg.clientHeight || 260, pad = {t:18,r:8,b:25,l:56};
-  const values = series.map(p=>p.value), min = Math.min(...values), max = Math.max(...values), spread = max-min || max*.02;
-  const lo=min-spread*.12, hi=max+spread*.12;
-  const x=i=>pad.l+i/(series.length-1)*(w-pad.l-pad.r), y=v=>pad.t+(hi-v)/(hi-lo)*(h-pad.t-pad.b);
-  const pts=series.map((p,i)=>`${x(i)},${y(p.value)}`).join(' ');
-  const area=`${x(0)},${h-pad.b} ${pts} ${x(series.length-1)},${h-pad.b}`;
-  const grid=Array.from({length:4},(_,i)=>{const yy=pad.t+i*(h-pad.t-pad.b)/3;const val=hi-i*(hi-lo)/3;return `<line x1="${pad.l}" y1="${yy}" x2="${w-pad.r}" y2="${yy}" stroke="#eceeea" stroke-dasharray="4 5"/><text x="${pad.l-10}" y="${yy+4}" text-anchor="end" fill="#9aa09c" font-size="10">${compact.format(val)} €</text>`}).join('');
-  const labels=[0,Math.floor((series.length-1)/2),series.length-1].map((i,n)=>`<text x="${x(i)}" y="${h-4}" text-anchor="${n===0?'start':n===2?'end':'middle'}" fill="#9aa09c" font-size="10">${new Date(series[i].time).toLocaleDateString('fr-FR',{day:'2-digit',month:'short'})}</text>`).join('');
-  svg.setAttribute('viewBox',`0 0 ${w} ${h}`);
-  svg.innerHTML=`<defs><linearGradient id="area" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eaa65b" stop-opacity=".24"/><stop offset="1" stop-color="#eaa65b" stop-opacity="0"/></linearGradient></defs>${grid}<polygon points="${area}" fill="url(#area)"/><polyline points="${pts}" fill="none" stroke="#e89d4c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line id="hoverLine" visibility="hidden" y1="${pad.t}" y2="${h-pad.b}" stroke="#d59c59" stroke-dasharray="3 3"/><circle id="hoverDot" visibility="hidden" r="4" fill="#e89d4c" stroke="#fff" stroke-width="2"/>${labels}<rect id="chartHit" x="${pad.l}" y="${pad.t}" width="${w-pad.l-pad.r}" height="${h-pad.t-pad.b}" fill="transparent"/>`;
-  const first=series[0].value,last=series[series.length-1].value,gain=last-first,percent=first?gain/first*100:0;
-  $('#rangeGain').textContent=signedEuro(gain); $('#rangePercent').textContent=pct(percent); $('#periodLabel').textContent=periods[selectedRange][0];
-  [$('#rangeGain'),$('#rangePercent')].forEach(el=>el.classList.toggle('loss',gain<0));
-  $('#chartHit').addEventListener('pointermove',event=>{const rect=svg.getBoundingClientRect(),mx=(event.clientX-rect.left)/rect.width*w;const i=Math.max(0,Math.min(series.length-1,Math.round((mx-pad.l)/(w-pad.l-pad.r)*(series.length-1))));const px=x(i),py=y(series[i].value);$('#hoverLine').setAttribute('x1',px);$('#hoverLine').setAttribute('x2',px);$('#hoverLine').setAttribute('visibility','visible');$('#hoverDot').setAttribute('cx',px);$('#hoverDot').setAttribute('cy',py);$('#hoverDot').setAttribute('visibility','visible');const tip=$('#chartTooltip');tip.hidden=false;tip.style.left=`${px/w*100}%`;tip.style.top=`${py/h*100}%`;tip.innerHTML=`<strong>${euro.format(series[i].value)}</strong><br><span>${new Date(series[i].time).toLocaleDateString('fr-FR')}</span>`});
-  $('#chartHit').addEventListener('pointerleave',()=>{$('#hoverLine').setAttribute('visibility','hidden');$('#hoverDot').setAttribute('visibility','hidden');$('#chartTooltip').hidden=true});
-}
+const performance = mountPortfolioPerformance($('#portfolioPerformance'));
 
 const positionsTable = createPositionTable({
   table:$('#positionsTable'),body:$('#assetRows'),search:$('#searchInput'),groupButton:$('#groupToggle'),variationSelect:$('#variationSelect'),
@@ -271,16 +241,14 @@ function openAccount(name) {
 
 function render() {
   $('#resetGraphButton').disabled = false;
-  $('#totalValue').textContent=euro.format(portfolio.value);
-  $('#latentGain').textContent=signedEuro(portfolio.latentGain);$('#latentPercent').textContent=pct(portfolio.latentGainPercent);
-  [$('#latentGain'),$('#latentPercent')].forEach(element=>{element.classList.toggle('positive',portfolio.latentGain>=0);element.classList.toggle('negative',portfolio.latentGain<0)});
+  performance.update(portfolio);
   $('#updatedAt').textContent=new Date(portfolio.updatedAt).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});
   $('#sourceName').textContent=`Source CSV · ${portfolio.sourceName}`;
   $('#showIssues').hidden=!portfolio.issues.length;
   $('#showIssues').textContent=`${portfolio.issues.length} actif${portfolio.issues.length>1?'s':''} à vérifier`;
   const groups=aggregate(portfolio.assets,'group'); renderAllocation('group',groups,portfolio.value);
   const sectors=aggregate(portfolio.assets,'sector'); renderAllocation('sector',sectors,portfolio.value);
-  renderAssets(); renderDividends(); renderDialog(); renderPerformanceSummary(portfolio.assets, $('#performanceSummary')); renderRealHistory(); requestAnimationFrame(drawChart);
+  renderAssets(); renderDividends(); renderDialog(); renderPerformanceSummary(portfolio.assets, $('#performanceSummary')); renderRealHistory();
   const live=portfolio.liveCount>0; $('#syncBadge').classList.toggle('offline',!live); $('#syncBadge').innerHTML=`<i></i> ${live?`${portfolio.liveCount}/${portfolio.trackedCount} cours en direct`:portfolio.assets.length?'Données CSV':'Portefeuille vide'}`;
 }
 
@@ -317,7 +285,7 @@ async function resetGraph() {
     if (!response.ok) throw new Error(data.error || 'Réinitialisation impossible');
     portfolio.series = [];
     portfolio.accountSeries = {};
-    drawChart();
+    performance.update(portfolio);
     toast('Historique du graphique réinitialisé');
     await load();
   } catch (error) {
@@ -332,7 +300,6 @@ async function importCsv(file){const button=$('#importButton');button.classList.
 
 async function boot(){try{const response=await fetch('/api/auth/me');if(!response.ok)return location.replace('/auth.html');currentUser=(await response.json()).user;$('#welcomeName').textContent=currentUser.name.split(/\s+/)[0];$('#accountButton').textContent=currentUser.name.split(/\s+/).map(part=>part[0]).join('').slice(0,2).toUpperCase();await load()}catch(error){toast(error.message)}}
 
-$('#rangeTabs').addEventListener('click',event=>{const button=event.target.closest('button');if(!button)return;selectedRange=button.dataset.range;$$('#rangeTabs button').forEach(b=>b.classList.toggle('active',b===button));drawChart()});
 $('#resetGraphButton').addEventListener('click', resetGraph);
 $('#refreshButton').addEventListener('click',()=>load(true));
 [$('#openGroups'),$('#openGroupsBottom')].forEach(button=>button.addEventListener('click',()=>{renderDialog();$('#groupDialog').showModal()}));$('#closeDialog').addEventListener('click',()=>$('#groupDialog').close());$('#groupDialog').addEventListener('click',event=>{if(event.target===$('#groupDialog'))$('#groupDialog').close()});
@@ -352,4 +319,4 @@ sellForm.elements.currency.addEventListener('change',()=>{const usd=sellForm.ele
 $('#realSellFxButton').addEventListener('click',async()=>{try{const result=await fetch('/api/virtual/fx?currency=USD').then(r=>r.json());if(!result.rate)throw new Error(result.error||'Taux indisponible');sellForm.elements.fxRate.value=result.rate;realSellPreview()}catch(error){$('#realSellError').textContent=error.message}});
 for(const selector of ['#closeRealSell','#cancelRealSell'])$(selector).addEventListener('click',()=>$('#realSellDialog').close());
 sellForm.addEventListener('submit',async event=>{event.preventDefault();if(!realSellPosition)return;const button=$('#confirmRealSell');button.disabled=true;try{const payload={identifier:realSellPosition.id,group:realSellPosition.group,name:realSellPosition.name,side:'sell',confirmed:true,shares:sellForm.elements.mode.value==='all'?realSellPosition.shares:sellForm.elements.shares.value,price:sellForm.elements.price.value,currency:sellForm.elements.currency.value,fxRate:sellForm.elements.fxRate.value};const response=await fetch('/api/portfolio/trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}),data=await response.json();if(!response.ok)throw new Error(data.error||'Vente impossible');$('#realSellDialog').close();portfolio=data;render();toast('Vente ajoutée au journal')}catch(error){$('#realSellError').textContent=error.message}finally{button.disabled=false}});
-window.addEventListener('resize',()=>portfolio&&drawChart());boot();setInterval(()=>{if(portfolio)load(true)},30*60_000);
+boot();setInterval(()=>{if(portfolio)load(true)},30*60_000);

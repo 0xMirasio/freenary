@@ -24,17 +24,7 @@
     </section>
 
     <section id="overview" class="overview-grid">
-      <article class="card performance-card">
-        <div class="card-topline"><span class="card-label">VALEUR TOTALE</span><button class="more" aria-label="Options">•••</button></div>
-        <div class="hero-value" id="totalValue">—</div>
-        <div class="performance-line"><span id="rangeGain" class="gain-pill">—</span><span id="rangePercent" class="gain-percent">—</span><span class="period-label" id="periodLabel">sur 1 jour</span></div>
-        <div class="latent-summary"><span>Plus-value latente totale</span><strong id="latentGain">—</strong><small id="latentPercent">—</small></div>
-        <div class="chart-wrap"><svg id="mainChart" role="img" aria-label="Évolution du portefeuille"></svg><div id="chartTooltip" class="chart-tooltip" hidden></div></div>
-        <div class="range-tabs" id="rangeTabs" aria-label="Période">
-          <button data-range="1d" class="active">1J</button><button data-range="7d">7J</button><button data-range="1m">1M</button><button data-range="3m">3M</button><button data-range="6m">6M</button><button data-range="ytd">YTD</button><button data-range="1y">1A</button><button data-range="all">TOUT</button>
-        </div>
-        <div class="chart-actions"><button type="button" id="resetGraphButton" class="soft-button" disabled>RESET graph</button></div>
-      </article>
+      <article class="card performance-card" id="portfolioPerformance"></article>
 
       <article class="card allocation-card">
         <div class="card-heading"><div><p class="eyebrow">RÉPARTITION</p><h2>Par enveloppe</h2></div><button class="open-link" id="openGroups">Voir tout <span>↗</span></button></div>
@@ -91,6 +81,6 @@
     </div>
   </dialog>
   <div id="toast" class="toast" role="status"></div>
-  <script type="module" src="/app.js?v=20261202-cash-csv"></script>
+  <script type="module" src="/app.js?v=20261202-shared-performance"></script>
 </body>
 </html>

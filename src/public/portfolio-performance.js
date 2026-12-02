@@ -1,0 +1,166 @@
+const DAY = 86_400_000;
+const periods = {
+  '1d': ['1J', 'sur 1 jour', DAY],
+  '7d': ['7J', 'sur 7 jours', 7 * DAY],
+  '1m': ['1M', 'sur 1 mois', 30 * DAY],
+  '3m': ['3M', 'sur 3 mois', 91 * DAY],
+  '6m': ['6M', 'sur 6 mois', 183 * DAY],
+  ytd: ['YTD', 'depuis janvier', 'ytd'],
+  '1y': ['1A', 'sur 1 an', 365 * DAY],
+  all: ['TOUT', 'depuis le début', Infinity]
+};
+
+const decimal = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
+const compact = new Intl.NumberFormat('fr-FR', { notation: 'compact', maximumFractionDigits: 1 });
+const dateLabel = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: 'short' });
+const tooltipDate = new Intl.DateTimeFormat('fr-FR');
+
+export function mountPortfolioPerformance(container, {
+  fractionDigits = 0,
+  resetId = 'resetGraphButton',
+  emptyMessage = 'Importez un CSV pour commencer le suivi'
+} = {}) {
+  const euro = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: fractionDigits });
+  const signedEuro = value => Number.isFinite(value) ? `${value >= 0 ? '+' : '−'}${euro.format(Math.abs(value))}` : '—';
+  const percent = value => Number.isFinite(value) ? `${value >= 0 ? '+' : ''}${decimal.format(value)} %` : '—';
+  let selected = '1d';
+  let observations = [];
+
+  container.innerHTML = `
+    <div class="card-topline"><span class="card-label">VALEUR TOTALE</span></div>
+    <div class="hero-value" id="totalValue">—</div>
+    <div class="performance-line">
+      <span id="rangeGain" class="gain-pill">—</span><span id="rangePercent" class="gain-percent">—</span>
+      <span class="period-label" id="periodLabel">sur 1 jour</span>
+    </div>
+    <div class="latent-summary">
+      <span>Plus-value latente totale</span><strong id="latentGain">—</strong><small id="latentPercent">—</small>
+    </div>
+    <div class="chart-wrap">
+      <svg id="mainChart" role="img" aria-label="Évolution du portefeuille"></svg>
+      <div id="chartTooltip" class="chart-tooltip" hidden><strong></strong><span></span></div>
+    </div>
+    <div class="range-tabs" id="rangeTabs" role="group" aria-label="Période">
+      ${Object.entries(periods).map(([key, [label]]) =>
+        `<button type="button" data-range="${key}" aria-pressed="${key === selected}" class="${key === selected ? 'active' : ''}">${label}</button>`
+      ).join('')}
+    </div>
+    <div class="chart-actions"><button type="button" class="soft-button" disabled>RESET graph</button></div>`;
+  const find = id => container.querySelector('#' + id);
+  const svg = find('mainChart');
+  const tooltip = find('chartTooltip');
+  const tabs = find('rangeTabs');
+  const reset = container.querySelector('.chart-actions button');
+  reset.id = resetId;
+
+  function draw() {
+    if (!svg.clientWidth || !svg.clientHeight) return;
+    tooltip.hidden = true;
+    const [, label, duration] = periods[selected];
+    const now = new Date();
+    const start = duration === 'ytd' ? new Date(now.getFullYear(), 0, 1).getTime() : now.getTime() - duration;
+    const points = observations.filter(point => point.time >= start && Number.isFinite(point.value));
+    const first = points[0]?.value || 0;
+    const gain = (points.at(-1)?.value || 0) - first;
+    const gainText = find('rangeGain'), rateText = find('rangePercent');
+    gainText.textContent = points.length > 1 ? signedEuro(gain) : euro.format(0);
+    rateText.textContent = percent(first ? gain / first * 100 : 0);
+    gainText.classList.toggle('loss', gain < 0);
+    rateText.classList.toggle('loss', gain < 0);
+    find('periodLabel').textContent = label;
+    const w = svg.clientWidth, h = svg.clientHeight;
+    svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    if (points.length < 2) {
+      svg.innerHTML = points.length
+        ? `<line x1="30" y1="${h / 2}" x2="${w - 30}" y2="${h / 2}" stroke="#eceeea" stroke-dasharray="4 5"/><circle cx="${w / 2}" cy="${h / 2}" r="5" fill="#e89d4c"/>`
+        : '';
+      const note = document.createElementNS(svg.namespaceURI, 'text');
+      note.setAttribute('x', w / 2);
+      note.setAttribute('y', h / 2 + (points.length ? 28 : 0));
+      note.setAttribute('text-anchor', 'middle');
+      note.setAttribute('font-size', w < 420 ? 9 : 12);
+      note.setAttribute('fill', '#8d938f');
+      note.textContent = points.length ? 'Le suivi commence avec la première valeur enregistrée' : emptyMessage;
+      svg.append(note);
+      return;
+    }
+    const pad = {t: 18, r: 8, b: 25, l: 56};
+    let min = Infinity, max = -Infinity;
+    for (const point of points) {
+      min = Math.min(min, point.value);
+      max = Math.max(max, point.value);
+    }
+    const spread = max - min || Math.max(Math.abs(max) * .02, 1);
+    const lo = min - spread * .12, hi = max + spread * .12;
+    const x = i => pad.l + i / (points.length - 1) * (w - pad.l - pad.r);
+    const y = v => pad.t + (hi - v) / (hi - lo) * (h - pad.t - pad.b);
+    const path = points.map((point, i) => `${x(i)},${y(point.value)}`).join(' ');
+    const area = `${x(0)},${h - pad.b} ${path} ${x(points.length - 1)},${h - pad.b}`;
+    const grid = Array.from({length: 4}, (_, i) => {
+      const yy = pad.t + i * (h - pad.t - pad.b) / 3;
+      return `<line x1="${pad.l}" y1="${yy}" x2="${w - pad.r}" y2="${yy}" stroke="#eceeea" stroke-dasharray="4 5"/><text x="${pad.l - 10}" y="${yy + 4}" text-anchor="end" fill="#9aa09c" font-size="10">${compact.format(hi - i * (hi - lo) / 3)} €</text>`;
+    }).join('');
+    const positions = points.length === 2 ? [[0, 'start'], [1, 'end']] :
+      [[0, 'start'], [Math.floor((points.length - 1) / 2), 'middle'], [points.length - 1, 'end']];
+    const dates = positions.map(([i, align]) =>
+      `<text x="${x(i)}" y="${h - 4}" text-anchor="${align}" fill="#9aa09c" font-size="10">${dateLabel.format(points[i].time)}</text>`
+    ).join('');
+    svg.innerHTML = `
+      <defs><linearGradient id="portfolioChartArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eaa65b" stop-opacity=".24"/><stop offset="1" stop-color="#eaa65b" stop-opacity="0"/></linearGradient></defs>
+      ${grid}<polygon points="${area}" fill="url(#portfolioChartArea)"/>
+      <polyline points="${path}" fill="none" stroke="#e89d4c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <line id="hoverLine" visibility="hidden" y1="${pad.t}" y2="${h - pad.b}" stroke="#d59c59" stroke-dasharray="3 3"/>
+      <circle id="hoverDot" visibility="hidden" r="4" fill="#e89d4c" stroke="#fff" stroke-width="2"/>
+      ${dates}<rect id="chartHit" x="${pad.l}" y="${pad.t}" width="${w - pad.l - pad.r}" height="${h - pad.t - pad.b}" fill="transparent"/>`;
+    const line = find('hoverLine'), dot = find('hoverDot'), hit = find('chartHit');
+    hit.addEventListener('pointermove', event => {
+      const box = svg.getBoundingClientRect();
+      const position = ((event.clientX - box.left) / box.width * w - pad.l) / (w - pad.l - pad.r);
+      const i = Math.max(0, Math.min(points.length - 1, Math.round(position * (points.length - 1))));
+      const px = x(i), py = y(points[i].value);
+      line.setAttribute('x1', px);
+      line.setAttribute('x2', px);
+      dot.setAttribute('cx', px);
+      dot.setAttribute('cy', py);
+      line.setAttribute('visibility', 'visible');
+      dot.setAttribute('visibility', 'visible');
+      tooltip.style.left = `${px / w * 100}%`;
+      tooltip.style.top = `${py / h * 100}%`;
+      tooltip.firstElementChild.textContent = euro.format(points[i].value);
+      tooltip.lastElementChild.textContent = tooltipDate.format(points[i].time);
+      tooltip.hidden = false;
+    });
+    hit.addEventListener('pointerleave', () => {
+      line.setAttribute('visibility', 'hidden');
+      dot.setAttribute('visibility', 'hidden');
+      tooltip.hidden = true;
+    });
+  }
+
+  tabs.addEventListener('click', event => {
+    const button = event.target.closest('button[data-range]');
+    if (!button) return;
+    selected = button.dataset.range;
+    for (const tab of tabs.querySelectorAll('button')) {
+      tab.classList.toggle('active', tab === button);
+      tab.setAttribute('aria-pressed', String(tab === button));
+    }
+    draw();
+  });
+  new ResizeObserver(draw).observe(svg);
+
+  return {
+    update({series = [], value, latentGain, latentGainPercent}) {
+      observations = series;
+      find('totalValue').textContent = Number.isFinite(value) ? euro.format(value) : '—';
+      const gain = find('latentGain'), rate = find('latentPercent');
+      gain.textContent = signedEuro(latentGain);
+      rate.textContent = percent(latentGainPercent);
+      for (const label of [gain, rate]) {
+        label.classList.toggle('positive', latentGain >= 0);
+        label.classList.toggle('negative', latentGain < 0);
+      }
+      draw();
+    }
+  };
+}
