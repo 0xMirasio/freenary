@@ -1,5 +1,5 @@
 const $ = selector => document.querySelector(selector);
-const dateFormat = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' });
+const dateFormat = new Intl.DateTimeFormat((window.LOCALE||'fr-FR'), { dateStyle: 'medium', timeStyle: 'short' });
 const state = { config: null, selected: new Set(), page: 1, filter: '' };
 
 async function api(path, body) {
@@ -176,7 +176,7 @@ $('#newsGenerate').addEventListener('click', async () => {
   $('#newsSetupError').textContent = '';
   try {
     await saving;
-    const { prompt } = await api('/api/news/prompt', { tokenId: Number($('#newsToken').value) || null, identifiers: [...state.selected], interval: $('#newsInterval').value });
+    const { prompt } = await api('/api/news/prompt', { tokenId: Number($('#newsToken').value) || null, identifiers: [...state.selected], interval: $('#newsInterval').value, lang: document.documentElement.lang });
     $('#newsPromptText').value = prompt; $('#newsPromptDialog').showModal();
   } catch (error) { $('#newsSetupError').textContent = error.message; }
 });
@@ -187,7 +187,6 @@ $('#newsPromptCopy').addEventListener('click', async () => {
   $('#newsPromptCopy').textContent = 'Copié ✓'; setTimeout(() => { $('#newsPromptCopy').textContent = 'Copier le prompt'; }, 1800);
 });
 $('#refreshButton').addEventListener('click', () => Promise.all([loadConfig(), loadArticles()]).catch(error => message(error.message, true)));
-$('#accountButton').addEventListener('click', async () => { await api('/api/auth/logout', {}); location.replace('/auth.html'); });
 
 api('/api/auth/me').then(async ({ user }) => {
   $('#accountButton').textContent = user.name.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase();

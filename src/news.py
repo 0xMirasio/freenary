@@ -8,7 +8,9 @@ from contextlib import closing
 
 from paper import identifier_value
 
-PROMPT_TEMPLATE = (Path(__file__).with_name("news_prompt.md")).read_text(encoding="utf-8")
+PROMPT_TEMPLATES = {code: Path(__file__).with_name(name).read_text(encoding="utf-8")
+                    for code, name in (("fr", "news_prompt.md"), ("en", "news_prompt_en.md"))}
+PROMPT_TEMPLATE = PROMPT_TEMPLATES["fr"]
 SENTIMENTS = ("bullish", "neutral", "bearish")
 PAGE_SIZE = 50
 MAX_TOKENS = 10
@@ -49,6 +51,8 @@ CREATE INDEX IF NOT EXISTS news_articles_user_date ON news_articles(user_id, cre
 CREATE INDEX IF NOT EXISTS news_articles_instrument ON news_articles(user_id, identifier, created_at DESC);
 """
 
+INTERVALS_EN = {"6h": "3 times a day, every 6 hours: 09:00, 15:00 (before the US open) and 21:00 (after the US close), Paris time",
+                "15": "15 minutes", "30": "30 minutes", "60": "hour", "180": "3 hours", "1440": "day"}
 INTERVALS = {"6h": "3 fois par jour, toutes les 6 heures : 09h00, 15h00 (avant l’ouverture US) et 21h00 (après la clôture US), heure de Paris", "15": "15 minutes", "30": "30 minutes", "60": "heure", "180": "3 heures", "1440": "jour"}
 
 
@@ -125,7 +129,8 @@ class NewsService:
             if not db.execute("DELETE FROM news_tokens WHERE id=? AND user_id=?", (token_id, user_id)).rowcount:
                 raise ValueError("Token introuvable.")
 
-    def prompt(self, user_id, token_id, identifiers, interval, base_url):
+    def prompt(self, user_id, token_id, identifiers, interval, base_url, lang="fr"):
+        lang = lang if lang in PROMPT_TEMPLATES else "fr"
         if interval not in INTERVALS:
             raise ValueError("Fréquence invalide.")
         values = sorted({identifier_value(item) for item in identifiers or []})
@@ -137,10 +142,10 @@ class NewsService:
         if not row:
             raise ValueError("Choisissez un token.")
         lines = "\n".join(f"- {identifier}" + (f" — {names[identifier]}" if names.get(identifier) else "") for identifier in values)
-        replacements = {"FREQ": INTERVALS[interval], "COUNT": str(len(values)), "COMPANIES": lines,
+        replacements = {"FREQ": (INTERVALS_EN if lang == "en" else INTERVALS)[interval], "COUNT": str(len(values)), "COMPANIES": lines,
                         "URL": base_url.rstrip("/") + "/api/news/articles", "TOKEN": row["token"], "EXAMPLE": values[0],
                         "TITLE_LIMIT": str(MAX_TITLE), "CONTENT_LIMIT": f"{MAX_CONTENT:,}".replace(",", " "), "BATCH": str(MAX_BATCH)}
-        text = PROMPT_TEMPLATE
+        text = PROMPT_TEMPLATES[lang]
         for key, value in replacements.items():
             text = text.replace("{{" + key + "}}", value)
         return text

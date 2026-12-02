@@ -1,3 +1,4 @@
+const cv = name => (window.cssVar ? window.cssVar(name) : '') || '#888';
 const DAY = 86_400_000;
 const periods = {
   '1d': ['1J', 'sur 1 jour', DAY],
@@ -10,17 +11,17 @@ const periods = {
   all: ['TOUT', 'depuis le début', Infinity]
 };
 
-const decimal = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
-const compact = new Intl.NumberFormat('fr-FR', { notation: 'compact', maximumFractionDigits: 1 });
-const dateLabel = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: 'short' });
-const tooltipDate = new Intl.DateTimeFormat('fr-FR');
+const decimal = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { maximumFractionDigits: 2 });
+const compact = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { notation: 'compact', maximumFractionDigits: 1 });
+const dateLabel = new Intl.DateTimeFormat((window.LOCALE||'fr-FR'), { day: '2-digit', month: 'short' });
+const tooltipDate = new Intl.DateTimeFormat((window.LOCALE||'fr-FR'));
 
 export function mountPortfolioPerformance(container, {
   fractionDigits = 0,
   resetId = 'resetGraphButton',
   emptyMessage = 'Importez un CSV pour commencer le suivi'
 } = {}) {
-  const euro = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: fractionDigits });
+  const euro = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { style: 'currency', currency: 'EUR', maximumFractionDigits: fractionDigits });
   const signedEuro = value => Number.isFinite(value) ? `${value >= 0 ? '+' : '−'}${euro.format(Math.abs(value))}` : '—';
   const percent = value => Number.isFinite(value) ? `${value >= 0 ? '+' : ''}${decimal.format(value)} %` : '—';
   let selected = '1d';
@@ -72,14 +73,14 @@ export function mountPortfolioPerformance(container, {
     svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
     if (points.length < 2) {
       svg.innerHTML = points.length
-        ? `<line x1="30" y1="${h / 2}" x2="${w - 30}" y2="${h / 2}" stroke="#eceeea" stroke-dasharray="4 5"/><circle cx="${w / 2}" cy="${h / 2}" r="5" fill="#e89d4c"/>`
+        ? `<line x1="30" y1="${h / 2}" x2="${w - 30}" y2="${h / 2}" stroke="${cv('--line')}" stroke-dasharray="4 5"/><circle cx="${w / 2}" cy="${h / 2}" r="5" fill="#e89d4c"/>`
         : '';
       const note = document.createElementNS(svg.namespaceURI, 'text');
       note.setAttribute('x', w / 2);
       note.setAttribute('y', h / 2 + (points.length ? 28 : 0));
       note.setAttribute('text-anchor', 'middle');
       note.setAttribute('font-size', w < 420 ? 9 : 12);
-      note.setAttribute('fill', '#8d938f');
+      note.setAttribute('fill', cv('--muted'));
       note.textContent = points.length ? 'Le suivi commence avec la première valeur enregistrée' : emptyMessage;
       svg.append(note);
       return;
@@ -98,19 +99,19 @@ export function mountPortfolioPerformance(container, {
     const area = `${x(0)},${h - pad.b} ${path} ${x(points.length - 1)},${h - pad.b}`;
     const grid = Array.from({length: 4}, (_, i) => {
       const yy = pad.t + i * (h - pad.t - pad.b) / 3;
-      return `<line x1="${pad.l}" y1="${yy}" x2="${w - pad.r}" y2="${yy}" stroke="#eceeea" stroke-dasharray="4 5"/><text x="${pad.l - 10}" y="${yy + 4}" text-anchor="end" fill="#9aa09c" font-size="10">${compact.format(hi - i * (hi - lo) / 3)} €</text>`;
+      return `<line x1="${pad.l}" y1="${yy}" x2="${w - pad.r}" y2="${yy}" stroke="${cv('--line')}" stroke-dasharray="4 5"/><text x="${pad.l - 10}" y="${yy + 4}" text-anchor="end" fill="${cv('--muted')}" font-size="10">${compact.format(hi - i * (hi - lo) / 3)} €</text>`;
     }).join('');
     const positions = points.length === 2 ? [[0, 'start'], [1, 'end']] :
       [[0, 'start'], [Math.floor((points.length - 1) / 2), 'middle'], [points.length - 1, 'end']];
     const dates = positions.map(([i, align]) =>
-      `<text x="${x(i)}" y="${h - 4}" text-anchor="${align}" fill="#9aa09c" font-size="10">${dateLabel.format(points[i].time)}</text>`
+      `<text x="${x(i)}" y="${h - 4}" text-anchor="${align}" fill="${cv('--muted')}" font-size="10">${dateLabel.format(points[i].time)}</text>`
     ).join('');
     svg.innerHTML = `
       <defs><linearGradient id="portfolioChartArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eaa65b" stop-opacity=".24"/><stop offset="1" stop-color="#eaa65b" stop-opacity="0"/></linearGradient></defs>
       ${grid}<polygon points="${area}" fill="url(#portfolioChartArea)"/>
       <polyline points="${path}" fill="none" stroke="#e89d4c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
       <line id="hoverLine" visibility="hidden" y1="${pad.t}" y2="${h - pad.b}" stroke="#d59c59" stroke-dasharray="3 3"/>
-      <circle id="hoverDot" visibility="hidden" r="4" fill="#e89d4c" stroke="#fff" stroke-width="2"/>
+      <circle id="hoverDot" visibility="hidden" r="4" fill="#e89d4c" stroke="${cv('--paper')}" stroke-width="2"/>
       ${dates}<rect id="chartHit" x="${pad.l}" y="${pad.t}" width="${w - pad.l - pad.r}" height="${h - pad.t - pad.b}" fill="transparent"/>`;
     const line = find('hoverLine'), dot = find('hoverDot'), hit = find('chartHit');
     hit.addEventListener('pointermove', event => {

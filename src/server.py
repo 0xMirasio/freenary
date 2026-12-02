@@ -19,6 +19,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
+from account import SCHEMA as ACCOUNT_SCHEMA, AccountService, migrate as migrate_account
 from news import SCHEMA as NEWS_SCHEMA, NewsService, migrate as migrate_news
 from paper import PAPER_SCHEMA, PaperService, compare_series, identifier_value, positive_number, migrate_paper
 from trading import SCHEMA as TRADING_SCHEMA, TradingService
@@ -110,6 +111,8 @@ def init_state():
         db.executescript(TRADING_SCHEMA)
         db.executescript(WORKSPACE_SCHEMA)
         db.executescript(NEWS_SCHEMA)
+        db.executescript(ACCOUNT_SCHEMA)
+        migrate_account(db)
         migrate_news(db)
         migrate_paper(db)
         test_user = db.execute("SELECT id FROM users WHERE email='user'").fetchone()
@@ -851,6 +854,46 @@ def tradingview_instruments(user_id, include_hidden=False):
     return sorted(items, key=lambda item: (item["position"] is None, item["position"] or 0, item["identifier"]))
 
 
+def trading_transactions(user_id, raw_identifier):
+    """Real and virtual trades of one instrument, plus the average cost of open positions."""
+    identifier = identifier_value(raw_identifier)
+    trades, costs = [], []
+    with db_connect() as db:
+        for source, table, extra in (("real", "real_trades", ", group_name AS grp"), ("virtual", "paper_trades", ", group_name AS grp")):
+            for row in db.execute(f"SELECT side,shares,price,currency,original_price,fx_rate,recorded_at{extra} FROM {table} "
+                                  "WHERE user_id=? AND UPPER(identifier)=? AND side IN ('buy','sell') ORDER BY recorded_at", (user_id, identifier)):
+                original = row["original_price"] if row["original_price"] is not None else row["price"]
+                trades.append({"source": source, "side": row["side"], "time": row["recorded_at"] // 1000, "shares": row["shares"],
+                               "price": original, "currency": row["currency"] or "EUR", "priceEur": row["price"], "group": row["grp"]})
+    def average(source, positions, shares_key, price_key, currency_key):
+        rows = [(p[shares_key], p[price_key], p[currency_key]) for p in positions if p.get(price_key) and p.get(shares_key, 0) > 0 and p.get(currency_key)]
+        if not rows:
+            return
+        currency = rows[0][2]
+        rows = [row for row in rows if row[2] == currency]
+        shares = sum(row[0] for row in rows)
+        costs.append({"source": source, "price": sum(row[0] * row[1] for row in rows) / shares, "currency": currency, "shares": shares})
+    try:
+        real = [asset for asset in build_portfolio(user_id, False)["assets"] if str(asset.get("id", "")).upper() == identifier and not asset.get("isCash")]
+        average("real", real, "shares", "pruQuote", "pruQuoteCurrency")
+    except Exception:
+        pass
+    try:
+        virtual = [p for p in paper_service.portfolio(user_id, False)["positions"] if str(p.get("identifier", "")).upper() == identifier]
+        average("virtual", virtual, "shares", "pruQuote", "pruQuoteCurrency")
+    except Exception:
+        pass
+    return {"identifier": identifier, "transactions": trades, "pru": costs}
+
+
+def forget_user_files(user_id):
+    (IMPORTS / f"user_{user_id}.csv").unlink(missing_ok=True)
+    with CACHE_LOCK:
+        for key in [key for key in CACHE if str(key).endswith(f"user_{user_id}.csv")]:
+            CACHE.pop(key, None)
+
+
+account_service = AccountService(db_connect, password_digest, forget_user_files)
 news_service = NewsService(db_connect, tradingview_instruments)
 
 
@@ -976,6 +1019,31 @@ class Handler(SimpleHTTPRequestHandler):
         proto = self.headers.get("X-Forwarded-Proto") or "http"
         return f"{'https' if proto == 'https' else 'http'}://{host.split(',')[0].strip()}"
 
+    def account_post(self, parsed):
+        user = self.require_user()
+        if not user:
+            return
+        data = self.json_body()
+        if not isinstance(data, dict):
+            raise ValueError("Données invalides.")
+        uid, action = user["id"], parsed.path.rsplit("/", 1)[-1]
+        if action == "profile":
+            return self.send_json(200, {"user": account_service.update_profile(uid, data)})
+        if action == "settings":
+            return self.send_json(200, {"settings": account_service.set_settings(uid, data)})
+        if action == "password":
+            token = self.session_token()
+            account_service.change_password(uid, data.get("current"), data.get("password"),
+                                            hashlib.sha256(token.encode()).hexdigest() if token else None)
+            return self.send_json(200, {"ok": True})
+        if action == "reset":
+            account_service.reset(uid, data.get("password"))
+            return self.send_json(200, {"ok": True})
+        if action == "delete":
+            account_service.delete(uid, data.get("password"))
+            return self.send_json(200, {"ok": True}, f"{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict")
+        return self.send_json(404, {"error": "not_found"})
+
     def news_get(self, parsed):
         user = self.require_user()
         if not user:
@@ -1008,7 +1076,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(200, news_service.create_token(uid, data.get("name")))
         if action == "prompt":
             return self.send_json(200, {"prompt": news_service.prompt(uid, data.get("tokenId"), data.get("identifiers"),
-                                                                      str(data.get("interval", "60")), self.base_url())})
+                                                                      str(data.get("interval", "6h")), self.base_url(), data.get("lang") if isinstance(data.get("lang"), str) else "fr")})
         if action in {"delete-token", "delete-article"}:
             target = data.get("id")
             if not isinstance(target, int) or isinstance(target, bool):
@@ -1024,7 +1092,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.news_get(parsed)
             except ValueError as error:
                 return self.send_json(400, {"error": str(error)})
-        if parsed.path in {"/api/trading", "/api/trading/history", "/api/trading/drawings", "/api/trading/measure"}:
+        if parsed.path in {"/api/trading", "/api/trading/history", "/api/trading/drawings", "/api/trading/measure", "/api/trading/transactions"}:
             user = self.require_user()
             if not user:
                 return
@@ -1032,6 +1100,8 @@ class Handler(SimpleHTTPRequestHandler):
                 if parsed.path == "/api/trading":
                     return self.send_json(200, trading_workspace.state(user["id"]))
                 query = parse_qs(parsed.query)
+                if parsed.path == "/api/trading/transactions":
+                    return self.send_json(200, trading_transactions(user["id"], query.get("identifier", [""])[0]))
                 if parsed.path == "/api/trading/measure":
                     return self.send_json(200, {"measure": trading_workspace.measure(user["id"], query.get("identifier", [""])[0])})
                 if parsed.path == "/api/trading/drawings":
@@ -1069,7 +1139,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(500, {"error": str(error)})
         if parsed.path == "/api/auth/me":
             user = self.current_user()
-            return self.send_json(200 if user else 401, {"user": user} if user else {"error": "authentication_required"})
+            return self.send_json(200 if user else 401, {"user": account_service.profile(user["id"])} if user else {"error": "authentication_required"})
         if parsed.path == "/api/portfolio/export":
             user = self.require_user()
             if not user:
@@ -1109,6 +1179,8 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             if parsed.path.startswith("/api/news/"):
                 return self.news_post(parsed)
+            if parsed.path.startswith("/api/account/"):
+                return self.account_post(parsed)
             if parsed.path in {"/api/trading/preferences", "/api/trading/organization", "/api/trading/drawings", "/api/trading/measure"}:
                 user = self.require_user()
                 if not user:

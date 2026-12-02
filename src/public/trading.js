@@ -3,14 +3,15 @@ import {
 } from './vendor/lightweight-charts-5.2.0.mjs';
 import { calculateTrend, trendLines } from './trading-indicators.js?v=20261202-archive';
 import { mountWatchlist } from './trading-watchlist.js?v=20261202-workspace';
+import { mountTrades } from './trading-trades.js?v=20261202-trades';
 import { mountResistance } from './trading-drawings.js?v=20261202-delete';
 
 const $ = selector => document.querySelector(selector);
 const chartHost = $('#marketCanvas');
-const decimal = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 });
-const signed = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4, signDisplay: 'exceptZero' });
-const volumeFormat = new Intl.NumberFormat('fr-FR', { notation: 'compact', maximumFractionDigits: 2 });
-const percent = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2, signDisplay: 'exceptZero' });
+const decimal = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { maximumFractionDigits: 4 });
+const signed = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { maximumFractionDigits: 4, signDisplay: 'exceptZero' });
+const volumeFormat = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { notation: 'compact', maximumFractionDigits: 2 });
+const percent = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { maximumFractionDigits: 2, signDisplay: 'exceptZero' });
 const palette = {
   up: '#16886d', down: '#d34c5b', pre: '#8763bd', post: '#b4782c'
 };
@@ -37,32 +38,43 @@ let trendLoading = false;
 let trendRequest = 0;
 let candleIndexByTime = new Map();
 
+const cv = name => (window.cssVar ? window.cssVar(name) : '');
 const chart = createChart(chartHost, {
   autoSize: true,
   layout: {
-    background: { type: ColorType.Solid, color: '#ffffff' },
-    textColor: '#4d6257', fontSize: 11, attributionLogo: false
+    background: { type: ColorType.Solid, color: cv('--chart-bg') || '#ffffff' },
+    textColor: cv('--chart-text') || '#4d6257', fontSize: 11, attributionLogo: false
   },
-  grid: { vertLines: { color: '#edf2ed' }, horzLines: { color: '#edf2ed' } },
+  grid: { vertLines: { color: cv('--chart-grid') || '#edf2ed' }, horzLines: { color: cv('--chart-grid') || '#edf2ed' } },
   crosshair: {
     mode: CrosshairMode.Normal,
-    vertLine: { color: '#718a7d', labelBackgroundColor: '#3e5a4d' },
-    horzLine: { color: '#718a7d', labelBackgroundColor: '#3e5a4d' }
+    vertLine: { color: cv('--chart-cross') || '#718a7d', labelBackgroundColor: cv('--btn') || '#3e5a4d' },
+    horzLine: { color: cv('--chart-cross') || '#718a7d', labelBackgroundColor: cv('--btn') || '#3e5a4d' }
   },
-  leftPriceScale: { visible: true, borderColor: '#e1e9e1', minimumWidth: 65, scaleMargins: { top: 0.13, bottom: 0.24 } },
+  leftPriceScale: { visible: true, borderColor: cv('--line2') || '#e1e9e1', minimumWidth: 65, scaleMargins: { top: 0.13, bottom: 0.24 } },
   rightPriceScale: { visible: false },
   timeScale: {
-    borderColor: '#e1e9e1', timeVisible: true, secondsVisible: false,
+    borderColor: cv('--line2') || '#e1e9e1', timeVisible: true, secondsVisible: false,
     barSpacing: 10, minBarSpacing: 0.02, rightOffset: 3,
     lockVisibleTimeRangeOnResize: true, tickMarkFormatter: formatTick
   },
-  localization: { locale: 'fr-FR', timeFormatter: time => formatTime(time, true, candlesByTime.get(time)?.resolution) },
+  localization: { locale: (window.LOCALE||'fr-FR'), timeFormatter: time => formatTime(time, true, candlesByTime.get(time)?.resolution) },
   handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
   handleScale: {
     axisPressedMouseMove: { time: true, price: true },
     axisDoubleClickReset: { time: true, price: true },
     mouseWheel: true, pinch: true
   }
+});
+
+window.__themeLive = true;
+window.addEventListener('themechange', () => {
+  chart.applyOptions({
+    layout: { background: { type: ColorType.Solid, color: cv('--chart-bg') }, textColor: cv('--chart-text') },
+    grid: { vertLines: { color: cv('--chart-grid') }, horzLines: { color: cv('--chart-grid') } },
+    crosshair: { vertLine: { color: cv('--chart-cross'), labelBackgroundColor: cv('--btn') }, horzLine: { color: cv('--chart-cross'), labelBackgroundColor: cv('--btn') } },
+    leftPriceScale: { borderColor: cv('--line2') }, timeScale: { borderColor: cv('--line2') }
+  });
 });
 
 const series = chart.addSeries(CandlestickSeries, {
@@ -85,9 +97,9 @@ const direction = value => value > 0 ? 'market-up' : value < 0 ? 'market-down' :
 function exchangeDate(time, options) {
   const date = new Date(Number(time) * 1000);
   try {
-    return date.toLocaleString('fr-FR', { ...options, timeZone: data?.timezone || 'UTC' });
+    return date.toLocaleString((window.LOCALE||'fr-FR'), { ...options, timeZone: data?.timezone || 'UTC' });
   } catch {
-    return date.toLocaleString('fr-FR', { ...options, timeZone: 'UTC' });
+    return date.toLocaleString((window.LOCALE||'fr-FR'), { ...options, timeZone: 'UTC' });
   }
 }
 function formatTime(time, full = false, resolution = data?.interval) {
@@ -169,6 +181,7 @@ async function loadWatchlist(preferred) {
     selected = '';
     resistance.load('');
     loadMeasure('');
+    trades.load('');
     data = undefined;
     replaceCandles(undefined, false);
     ruler.clear();
@@ -252,6 +265,7 @@ function replaceCandles(result, preserveView, keepRightEdge = false) {
       else if (previousTail !== candles.at(-1)?.time) scale.scrollToPosition(3, false);
     }
   } finally { changingSeries = false; }
+  trades.refresh();
 }
 
 async function select(identifier, preserveView = false) {
@@ -262,6 +276,7 @@ async function select(identifier, preserveView = false) {
   selected = identifier;
   resistance.load(identifier);
   loadMeasure(identifier);
+  trades.load(identifier);
   archiveRequest = null;
   archiveRetryAt = 0;
   trendRequest++;
@@ -734,6 +749,12 @@ $('#marketMeasureSave').addEventListener('click', async () => {
   } catch (error) { $('#marketStatus').textContent = error.message; }
   finally { ruler.update(); }
 });
+const trades = mountTrades({
+  chart, series, host: chartHost, button: $('#marketTrades'), api,
+  getCandles: () => candles, getCurrency: () => data?.currency,
+  formatTime: time => formatTime(time, true, '1h'), formatMoney: money,
+  blocked: () => measureActive || resistance.active
+});
 const resistance = mountResistance({
   chart,series,host:chartHost,button:$('#marketResistance'),status:$('#marketDrawingStatus'),
   removeButton:$('#marketDeleteZone'),api,pricePoint:chartPointer,currentCandles:()=>candles,
@@ -773,10 +794,6 @@ $('#watchForm').addEventListener('submit', async event => {
   } catch (error) {
     $('#watchStatus').textContent = error.message;
   } finally { button.disabled = false; }
-});
-$('#tradingAccount').addEventListener('click', async () => {
-  await api('/api/auth/logout', {});
-  location.replace('/auth.html');
 });
 
 async function refresh() {

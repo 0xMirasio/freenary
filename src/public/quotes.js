@@ -1,12 +1,12 @@
-const euros = new Intl.NumberFormat('fr-FR', { style:'currency', currency:'EUR', maximumFractionDigits:6 });
+const euros = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { style:'currency', currency:'EUR', maximumFractionDigits:6 });
 const escape = value => String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 export function formatNativePrice(price, currency, display = 'code', maximumFractionDigits = 6) {
   if (!Number.isFinite(price) || !currency) return '—';
-  const decimal = new Intl.NumberFormat('fr-FR', { maximumFractionDigits });
+  const decimal = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { maximumFractionDigits });
   if (currency === 'GBp') return `${decimal.format(price)} GBp`;
   try {
-    return new Intl.NumberFormat('fr-FR', {style:'currency',currency,currencyDisplay:display,maximumFractionDigits}).format(price);
+    return new Intl.NumberFormat((window.LOCALE||'fr-FR'), {style:'currency',currency,currencyDisplay:display,maximumFractionDigits}).format(price);
   } catch (_) { return `${decimal.format(price)} ${currency}`; }
 }
 

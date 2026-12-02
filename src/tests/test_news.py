@@ -85,6 +85,8 @@ class NewsTests(unittest.TestCase):
         self.assertEqual({(a['title'], a['score'], a['sentiment']) for a in items}, {('T', 5, 'bearish'), ('D', 3, 'neutral')})
         prompt = self.call('/api/news/prompt', {'tokenId': token['id'], 'identifiers': ['FR1', 'US2'], 'interval': '6h'}, 'alice')[1]['prompt']
         self.assertNotIn('{{', prompt)
+        english = self.call('/api/news/prompt', {'tokenId': token['id'], 'identifiers': ['FR1'], 'interval': '6h', 'lang': 'en'}, 'alice')[1]['prompt']
+        self.assertIn('Role and objective', english); self.assertNotIn('{{', english); self.assertIn('3 times a day', english)
         self.assertIn('09h00, 15h00', prompt)
         for expected in ('bullish', 'Bearer ' + token['token'], '(2)', '- FR1', '- US2', '21h00'):
             self.assertIn(expected, prompt.replace('Toutes', 'toutes'))

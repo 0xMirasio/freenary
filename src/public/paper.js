@@ -1,3 +1,4 @@
+const cv = name => (window.cssVar ? window.cssVar(name) : '') || '#888';
 import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261202-shared-performance';
 import { createPositionTable } from '/positions.js?v=20261202-workspace';
 import { formatNativePrice } from '/quotes.js?v=20261202-shared-performance';
@@ -5,13 +6,13 @@ import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=202612
 import { comparisonPeriods, comparisonSeriesForPeriod } from '/comparison.js?v=20261202-operation-history-v1';
 
 const $ = selector => document.querySelector(selector);
-const money = new Intl.NumberFormat('fr-FR', { style:'currency', currency:'EUR', maximumFractionDigits:2 });
-const dollars = new Intl.NumberFormat('fr-FR', { style:'currency', currency:'USD', currencyDisplay:'code', maximumFractionDigits:2 });
-const number = new Intl.NumberFormat('fr-FR', { maximumFractionDigits:2 });
+const money = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { style:'currency', currency:'EUR', maximumFractionDigits:2 });
+const dollars = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { style:'currency', currency:'USD', currencyDisplay:'code', maximumFractionDigits:2 });
+const number = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { maximumFractionDigits:2 });
 const escape = value => String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const signed = value => `${value>=0?'+':'−'}${money.format(Math.abs(value))}`;
 const pct = value => Number.isFinite(value) ? `${value>=0?'+':''}${number.format(value)} %` : '—';
-const date = timestamp => new Date(timestamp).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short'});
+const date = timestamp => new Date(timestamp).toLocaleString((window.LOCALE||'fr-FR'),{dateStyle:'short',timeStyle:'short'});
 const journalPrice = t => t.currency==='USD' ? `${dollars.format(t.original_price)}<small class="table-note">${money.format(t.price)} · 1 USD = ${number.format(t.fx_rate)} EUR</small>` : money.format(t.price);
 let data;
 let busy = false;
@@ -55,7 +56,7 @@ function drawChart(svg, series, lines) {
   const pad = {l: w < 450 ? 56 : 70, r: 18, t: 21, b: 28};
   svg.setAttribute('viewBox',`0 0 ${w} ${h}`);
   if (!series.length) {
-    svg.innerHTML = `<text x="${w/2}" y="${h/2}" text-anchor="middle" fill="#777d79" font-size="${w < 450 ? 11 : 14}">Aucun historique disponible pour le moment</text>`;
+    svg.innerHTML = `<text x="${w/2}" y="${h/2}" text-anchor="middle" fill="${cv('--muted')}" font-size="${w < 450 ? 11 : 14}">Aucun historique disponible pour le moment</text>`;
     return;
   }
   const values=series.flatMap(p=>lines.map(line=>p[line.key]));
@@ -64,13 +65,13 @@ function drawChart(svg, series, lines) {
   const first=series[0].time,last=series[series.length-1].time;
   const x=t=>first===last?w/2:pad.l+(t-first)/(last-first)*(w-pad.l-pad.r);
   const y=v=>pad.t+(hi-v)/(hi-lo)*(h-pad.t-pad.b);
-  let html=Array.from({length:4},(_,i)=>{const value=hi-i*(hi-lo)/3,yy=y(value);return `<line x1="${pad.l}" x2="${w-pad.r}" y1="${yy}" y2="${yy}" stroke="#e8eae5" stroke-dasharray="4 5"/><text x="${pad.l-10}" y="${yy+4}" text-anchor="end" fill="#777d79" font-size="11">${lines.length>1?number.format(value)+' %':number.format(value)+' €'}</text>`}).join('');
+  let html=Array.from({length:4},(_,i)=>{const value=hi-i*(hi-lo)/3,yy=y(value);return `<line x1="${pad.l}" x2="${w-pad.r}" y1="${yy}" y2="${yy}" stroke="${cv('--line')}" stroke-dasharray="4 5"/><text x="${pad.l-10}" y="${yy+4}" text-anchor="end" fill="${cv('--muted')}" font-size="11">${lines.length>1?number.format(value)+' %':number.format(value)+' €'}</text>`}).join('');
   for(const line of lines) {
     html+=`<polyline points="${series.map(p=>`${x(p.time)},${y(p[line.key])}`).join(' ')}" stroke="${line.color}" stroke-width="3" fill="none" stroke-linecap="round"/>`;
     if(series.length===1) html+=`<circle cx="${x(first)}" cy="${y(series[0][line.key])}" r="5" fill="${line.color}"/>`;
   }
-  html+=`<text x="${pad.l}" y="${h-8}" fill="#777d79" font-size="11">${escape(date(first))}</text>`;
-  if(first!==last) html+=`<text x="${w-pad.r}" y="${h-8}" text-anchor="end" fill="#777d79" font-size="11">${escape(date(last))}</text>`;
+  html+=`<text x="${pad.l}" y="${h-8}" fill="${cv('--muted')}" font-size="11">${escape(date(first))}</text>`;
+  if(first!==last) html+=`<text x="${w-pad.r}" y="${h-8}" text-anchor="end" fill="${cv('--muted')}" font-size="11">${escape(date(last))}</text>`;
   svg.innerHTML=html;
 }
 
@@ -269,7 +270,6 @@ if($('#comparisonRangeTabs')) $('#comparisonRangeTabs').addEventListener('click'
   if(!button||!data||!comparisonPeriods[button.dataset.range]) return;
   selectedComparisonRange=button.dataset.range;renderComparison();
 });
-$('#accountButton').addEventListener('click',async()=>{await api('/api/auth/logout',{});location.replace('/auth.html');});
 
 if($('#createForm')) {
   $('#resetSimulationButton').addEventListener('click',()=>{
