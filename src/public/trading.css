@@ -1,19 +1,39 @@
+.trading-page {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100dvh;
+  min-height: 360px;
+}
 .trading-page main {
+  display: grid;
+  width: 100%;
   max-width: none;
-  padding: clamp(8px, 1.4vw, 22px);
+  min-height: 0;
+  margin: 0;
+  padding: 6px;
 }
 .market-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(340px, 24vw, 420px);
-  gap: 10px;
-  align-items: start;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+  gap: 6px;
 }
 .market-chart, .market-watch {
   min-width: 0;
+  min-height: 0;
   background: #fff;
   border: 1px solid #e0e5df;
   border-radius: 12px;
   overflow: hidden;
+}
+.market-chart {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+.market-watch {
+  display: flex;
+  flex-direction: column;
 }
 .market-header, .market-controls, .market-watch-heading, .market-footer {
   display: flex;
@@ -68,7 +88,7 @@
   background: #e8f1eb;
   color: #195743;
 }
-.market-plot { height: clamp(365px, calc(100dvh - 228px), 890px); position: relative; }
+.market-plot { min-height: 0; position: relative; }
 #marketCanvas { position: absolute; inset: 0; }
 .market-plot > p {
   position: absolute;
@@ -114,7 +134,7 @@
 #watchForm input { width: 100%; min-width: 0; border: 1px solid #dbe3da; border-radius: 6px; padding: 6px; }
 #watchForm .primary-button { padding: 6px 8px; min-width: initial; }
 #watchStatus { padding: 0 8px; color: #536258; font-size: 11px; }
-.watch-scroll { max-height: clamp(350px, calc(100dvh - 162px), 925px); overflow: auto; }
+.watch-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .watch-table { width: 100%; min-width: 0; table-layout: auto; border-collapse: collapse; }
 .watch-table th, .watch-table td { border-bottom: 1px solid #edf0eb; padding: 5px; font-size: 12px; white-space: nowrap; }
 .watch-table thead th { position: sticky; top: 0; z-index: 1; background: #f7faf6; color: #4f6257; font-size: 10px; letter-spacing: 0; }
@@ -153,8 +173,13 @@
 .market-down { color: #bd3445; }
 .market-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (max-width: 840px) {
-  .market-grid { grid-template-columns: 1fr; }
-  .market-plot { height: clamp(350px, 55dvh, 590px); }
+  .trading-page { display: block; height: auto; }
+  .trading-page main { display: block; }
+  .market-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; }
+  .market-chart {
+    min-height: calc(100dvh - 115px);
+    grid-template-rows: auto auto minmax(280px, 1fr) auto;
+  }
   .watch-scroll { max-height: 310px; }
   .watch-instrument strong, .watch-instrument small { max-width: 110px; }
 }
