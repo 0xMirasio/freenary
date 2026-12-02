@@ -252,7 +252,10 @@ function renderComparison() {
 
 async function load(refresh=false) {
   const comparison=document.body.dataset.page==='comparison';
-  data=await api((comparison?'/api/comparison':'/api/virtual')+(refresh?'?refresh=1':''));
+  window.freenarySync?.start();
+  try {
+    data=await api((comparison?'/api/comparison':'/api/virtual')+(refresh?'?refresh=1':''));
+  } finally { window.freenarySync?.end(); }
   comparison?renderComparison():renderVirtual();
 }
 

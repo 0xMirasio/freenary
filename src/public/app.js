@@ -268,7 +268,7 @@ function showValidationErrors(details, sourceName) {
 }
 
 function toast(message){const el=$('#toast');el.textContent=message;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),2500)}
-async function load(force=false){const button=$('#refreshButton');button.classList.add('loading');try{const response=await fetch(`/api/portfolio${force?'?refresh=1':''}`);if(response.status===401)return location.replace('/auth.html');const data=await response.json();if(!response.ok)throw new Error(data.error||'Données indisponibles');portfolio=data;render();if(force)toast('Cours et portefeuille actualisés')}catch(error){toast(error.message)}finally{button.classList.remove('loading')}}
+async function load(force=false){const button=$('#refreshButton');button.classList.add('loading');window.freenarySync?.start();try{const response=await fetch(`/api/portfolio${force?'?refresh=1':''}`);if(response.status===401)return location.replace('/auth.html');const data=await response.json();if(!response.ok)throw new Error(data.error||'Données indisponibles');portfolio=data;render();if(force)toast('Cours et portefeuille actualisés')}catch(error){toast(error.message)}finally{button.classList.remove('loading');window.freenarySync?.end()}}
 
 async function resetGraph() {
   const button = $('#resetGraphButton');
