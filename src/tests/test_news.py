@@ -83,9 +83,10 @@ class NewsTests(unittest.TestCase):
         self.call('/api/news/articles', {**base, 'title': 'D'}, token=token['token'])
         items = self.call('/api/news', cookie='alice')[1]['articles']
         self.assertEqual({(a['title'], a['score'], a['sentiment']) for a in items}, {('T', 5, 'bearish'), ('D', 3, 'neutral')})
-        prompt = self.call('/api/news/prompt', {'tokenId': token['id'], 'identifiers': ['FR1', 'US2'], 'interval': '1440'}, 'alice')[1]['prompt']
+        prompt = self.call('/api/news/prompt', {'tokenId': token['id'], 'identifiers': ['FR1', 'US2'], 'interval': '6h'}, 'alice')[1]['prompt']
         self.assertNotIn('{{', prompt)
-        for expected in ('bullish', 'Bearer ' + token['token'], '(2)', '- FR1', '- US2', 'toutes les'):
+        self.assertIn('09h00, 15h00', prompt)
+        for expected in ('bullish', 'Bearer ' + token['token'], '(2)', '- FR1', '- US2', '21h00'):
             self.assertIn(expected, prompt.replace('Toutes', 'toutes'))
 
     def test_validation(self):

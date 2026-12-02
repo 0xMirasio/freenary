@@ -49,7 +49,7 @@ CREATE INDEX IF NOT EXISTS news_articles_user_date ON news_articles(user_id, cre
 CREATE INDEX IF NOT EXISTS news_articles_instrument ON news_articles(user_id, identifier, created_at DESC);
 """
 
-INTERVALS = {"15": "15 minutes", "30": "30 minutes", "60": "heure", "180": "3 heures", "1440": "jour"}
+INTERVALS = {"6h": "3 fois par jour, toutes les 6 heures : 09h00, 15h00 (avant l’ouverture US) et 21h00 (après la clôture US), heure de Paris", "15": "15 minutes", "30": "30 minutes", "60": "heure", "180": "3 heures", "1440": "jour"}
 
 
 def migrate(db):

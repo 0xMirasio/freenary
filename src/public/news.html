@@ -14,7 +14,7 @@
   <div class="quote-input"><select id="newsToken" aria-label="Token"></select><button id="newsDeleteToken" type="button" class="soft-button" title="Révoquer ce token">Révoquer</button></div>
   <form id="newsTokenForm" class="quote-input"><input name="name" placeholder="Nom du nouveau token (ex. Claude horaire)" maxlength="60" aria-label="Nom du token"><button type="submit" class="soft-button">Créer</button></form>
   <p class="eyebrow">3 · FRÉQUENCE & PROMPT</p>
-  <label class="news-field">Fréquence de la tâche planifiée<select id="newsInterval"><option value="15">Toutes les 15 minutes</option><option value="30">Toutes les 30 minutes</option><option value="60" selected>Toutes les heures</option><option value="180">Toutes les 3 heures</option><option value="1440">Tous les jours</option></select></label>
+  <label class="news-field">Fréquence de la tâche planifiée<select id="newsInterval"><option value="6h" selected>3 fois par jour · 09h00, 15h00, 21h00</option><option value="15">Toutes les 15 minutes</option><option value="30">Toutes les 30 minutes</option><option value="60">Toutes les heures</option><option value="180">Toutes les 3 heures</option><option value="1440">Tous les jours</option></select></label>
   <button id="newsGenerate" type="button" class="primary-button">Générer le prompt</button>
   <p id="newsSetupError" class="negative" role="alert"></p>
 </article>
@@ -26,4 +26,4 @@
 </section>
 </main>
 <dialog id="newsPromptDialog" class="group-dialog position-dialog" aria-labelledby="newsPromptTitle"><div class="dialog-shell"><header><div><p class="eyebrow">TÂCHE PLANIFIÉE</p><h2 id="newsPromptTitle">Prompt à copier</h2><p class="summary-explanation">Collez-le dans une tâche planifiée (Claude, OpenAI…). Il contient votre token : ne le partagez pas.</p></div><button type="button" id="newsPromptClose" class="dialog-close" aria-label="Fermer">×</button></header><textarea id="newsPromptText" class="news-prompt" readonly rows="18" aria-label="Prompt généré"></textarea><div class="position-dialog-actions"><button id="newsPromptCopy" type="button" class="primary-button">Copier le prompt</button></div></div></dialog>
-<script type="module" src="/news.js?v=20261202-score"></script></body></html>
+<script type="module" src="/news.js?v=20261202-schedule"></script></body></html>
