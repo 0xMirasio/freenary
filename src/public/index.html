@@ -8,13 +8,13 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261202-operation-history-v1">
+  <link rel="stylesheet" href="/styles.css?v=20261202-cash-csv">
 </head>
 <body>
   <header class="topbar">
     <a class="brand" href="#" aria-label="Freenary accueil"><span class="brand-mark">F</span><span>freenary</span></a>
     <nav aria-label="Navigation principale"><a href="/">TradingView</a><a class="active" aria-current="page" href="/index.html">Réel</a><a href="/virtuel.html">Virtuel</a><a href="/comparaison.html">Comparaison</a></nav>
-    <div class="header-actions"><span id="syncBadge" class="sync-badge"><i></i> Synchronisation</span><input id="csvInput" type="file" accept=".csv,text/csv" hidden><button class="import-button" id="importButton"><span>⇧</span> Importer</button><button class="icon-button" id="refreshButton" aria-label="Actualiser">↻</button><button class="avatar" id="accountButton" title="Se déconnecter">—</button></div>
+    <div class="header-actions"><span id="syncBadge" class="sync-badge"><i></i> Synchronisation</span><input id="csvInput" type="file" accept=".csv,text/csv" hidden><button class="import-button" id="importButton"><span>⇧</span> Importer</button><a class="import-button export-portfolio" href="/api/portfolio/export" download="assets.csv"><span aria-hidden="true">⇩</span> Télécharger CSV</a><button class="icon-button" id="refreshButton" aria-label="Actualiser">↻</button><button class="avatar" id="accountButton" title="Se déconnecter">—</button></div>
   </header>
 
   <main>
@@ -91,6 +91,6 @@
     </div>
   </dialog>
   <div id="toast" class="toast" role="status"></div>
-  <script type="module" src="/app.js?v=20261202-real-edit"></script>
+  <script type="module" src="/app.js?v=20261202-cash-csv"></script>
 </body>
 </html>

@@ -87,20 +87,44 @@ function drawChart() {
 
 const positionsTable = createPositionTable({
   table:$('#positionsTable'),body:$('#assetRows'),search:$('#searchInput'),groupButton:$('#groupToggle'),variationSelect:$('#variationSelect'),
-  actions:asset=>asset.isCash?'—':`<div class="position-row-actions">
+  actions:asset=>asset.isCash
+    ?`<button type="button" class="soft-button real-remove-cash" data-index="${asset.originalIndex}">Supprimer</button>`
+    :`<div class="position-row-actions">
     <button type="button" class="soft-button real-edit-position" data-index="${asset.originalIndex}">Modifier</button>
     <button type="button" class="soft-button real-sell-position" data-index="${asset.originalIndex}">Vendre</button>
   </div>`,
   onAction:event=>{
-    const button=event.target.closest('.real-edit-position,.real-sell-position');
+    const button=event.target.closest('.real-edit-position,.real-sell-position,.real-remove-cash');
     if (!button) return;
     const asset=portfolio.assets[Number(button.dataset.index)];
-    if (button.classList.contains('real-edit-position')) openRealEdit(asset);
+    if (button.classList.contains('real-remove-cash')) removeRealCash(asset, button);
+    else if (button.classList.contains('real-edit-position')) openRealEdit(asset);
     else openRealSell(asset);
   },
   onAccount:openAccount,emptyText:'Votre portefeuille est vide. Importez un CSV pour ajouter vos investissements.'
 });
 function renderAssets() { positionsTable.update(portfolio.assets.map((asset,index)=>({...asset,originalIndex:index})),portfolio.value); }
+
+async function removeRealCash(asset, button) {
+  const amount = new Intl.NumberFormat('fr-FR', {style:'currency', currency:'EUR'}).format(asset.shares);
+  if (!window.confirm(`Supprimer la ligne de liquidités de ${amount} dans « ${asset.group} » ?`)) return;
+  button.disabled = true;
+  try {
+    const response = await fetch('/api/portfolio/cash/remove', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({group:asset.group, shares:asset.shares, confirmed:true})
+    });
+    if (response.status === 401) return location.replace('/auth.html');
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Suppression impossible.');
+    portfolio = result;
+    render();
+    toast('Ligne de liquidités supprimée');
+  } catch (error) {
+    toast(error.message);
+  } finally { button.disabled = false; }
+}
+
 
 const pageSize=50;
 let realHistoryPage=1, realSellPosition=null, realQuoteName='', realQuoteTimer;

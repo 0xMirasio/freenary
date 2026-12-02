@@ -81,12 +81,35 @@ def extract_bars(market, interval):
     }
 
 
+def exchange_zone(metadata):
+    try:
+        return ZoneInfo(metadata["timezone"])
+    except (ValueError, ZoneInfoNotFoundError):
+        return ZoneInfo("UTC")
+
+
+def session_change(bars, metadata):
+    """Compare the last regular quote with the preceding session close."""
+    zone = exchange_zone(metadata)
+    current_day = datetime.fromtimestamp(metadata["asOf"], zone).date()
+    previous_close = next(
+        (bar[4] for bar in reversed(bars)
+         if not bar[6] and datetime.fromtimestamp(bar[0], zone).date() < current_day),
+        None,
+    )
+    if previous_close is None or previous_close <= 0:
+        return {"change": None, "changePercent": None}
+    change = metadata["price"] - previous_close
+    return {"change": change, "changePercent": change / previous_close * 100}
+
+
 class TradingService:
-    def __init__(self, connect, csv_rows, resolve, fetch_market):
+    def __init__(self, connect, csv_rows, resolve, fetch_market, refresh_logo=None):
         self.connect = connect
         self.csv_rows = csv_rows
         self.resolve = resolve
         self.fetch_market = fetch_market
+        self.refresh_logo = refresh_logo
         self.locks = [threading.Lock() for _ in range(64)]
         self.provider_slots = threading.BoundedSemaphore(4)
 
@@ -128,7 +151,8 @@ class TradingService:
                         if row["metadata"]:
                             meta = json.loads(row["metadata"])
                             item = instruments[row["identifier"]]
-                            item.update(symbol=meta["symbol"], price=meta["price"], currency=meta["currency"])
+                            item.update(symbol=meta["symbol"], price=meta["price"], currency=meta["currency"],
+                                        change=meta.get("change"), changePercent=meta.get("changePercent"))
                             item["name"] = item["name"] or meta["name"]
         return sorted(instruments.values(), key=lambda item: item["identifier"])
 
@@ -149,8 +173,11 @@ class TradingService:
         with lock, closing(self.connect()) as db:
             row = db.execute("SELECT * FROM trading_history WHERE identifier=? AND interval=?", (identifier, interval)).fetchone()
             now = int(time.time())
+            previous_meta = json.loads(row["metadata"]) if row and row["metadata"] else {}
+            needs_summary = interval == "1h" and previous_meta and "change" not in previous_meta
             if row and now - row["attempted_at"] < refresh_after:
-                return row
+                if not needs_summary or row["attempted_at"] != row["updated_at"]:
+                    return row
             with db:
                 db.execute("INSERT INTO trading_history(identifier,interval,attempted_at) VALUES (?,?,?) "
                            "ON CONFLICT(identifier,interval) DO UPDATE SET attempted_at=excluded.attempted_at",
@@ -161,11 +188,21 @@ class TradingService:
                     market = self.fetch_market(symbol, interval, row["updated_at"] if row else None)
                     bars, meta = extract_bars(market, interval)
                 if row and row["bars"] and interval == "1h":
-                    before = json.loads(row["metadata"])
+                    before = previous_meta
                     if (before["symbol"], before["currency"]) == (meta["symbol"], meta["currency"]):
                         combined = {bar[0]: bar for bar in json.loads(row["bars"])}
                         combined.update((bar[0], bar) for bar in bars)
                         bars = sorted(combined.values(), key=lambda bar: bar[0])
+                if interval == "1h":
+                    meta.update(session_change(bars, meta))
+                    logo_checked = previous_meta.get("logoChecked", 0)
+                    if self.refresh_logo and now - logo_checked >= 24*HOUR:
+                        try:
+                            self.refresh_logo(identifier, meta["symbol"] or symbol)
+                        except OSError as error:
+                            logging.info("Logo %s : %s", identifier, error)
+                        logo_checked = now
+                    meta["logoChecked"] = logo_checked
                 with db:
                     db.execute("UPDATE trading_history SET updated_at=?,metadata=?,bars=? WHERE identifier=? AND interval=?",
                                (now, json.dumps(meta), json.dumps(bars, separators=(",", ":")), identifier, interval))
@@ -192,19 +229,16 @@ class TradingService:
         if not bars:
             return {**meta, "identifier": identifier, "bars": [], "interval": interval, "hasExtended": has_extended}
         latest = bars[-1][0]
-        if period == "1h":
-            bars = bars[-1:]
-        elif period == "1d":
-            try:
-                zone = ZoneInfo(meta["timezone"])
-            except (ValueError, ZoneInfoNotFoundError):
-                zone = ZoneInfo("UTC")
+        if period == "1d":
+            zone = exchange_zone(meta)
             session = datetime.fromtimestamp(latest, zone).date()
             bars = [bar for bar in bars[-48:] if datetime.fromtimestamp(bar[0], zone).date() == session]
         elif days:
             bars = [bar for bar in bars if bar[0] >= latest-days*86400]
         return {**item, **meta, "name": item["name"] or meta["name"], "bars": bars, "interval": interval, "updatedAt": row["updated_at"],
                 "hasExtended": has_extended,
+                "change": item.get("change") if interval == "1d" else meta.get("change"),
+                "changePercent": item.get("changePercent") if interval == "1d" else meta.get("changePercent"),
                 "stale": row["attempted_at"] > row["updated_at"]}
 
     def run(self):

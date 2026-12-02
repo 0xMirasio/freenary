@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TradingView — Freenary</title>
   <link rel="stylesheet" href="/styles.css?v=20261202-trading">
-  <link rel="stylesheet" href="/trading.css?v=20261202-trading">
+  <link rel="stylesheet" href="/trading.css?v=20261202-chart">
 </head>
 <body class="trading-page">
   <header class="topbar">
@@ -17,54 +17,64 @@
     <div class="header-actions"><button class="avatar" id="tradingAccount" title="Se déconnecter">—</button></div>
   </header>
   <main>
-    <h1>TradingView</h1>
     <div class="market-grid">
-      <section class="card market-chart" aria-labelledby="marketName">
+      <section class="market-chart" aria-labelledby="marketName">
         <header class="market-header">
-          <div><h2 id="marketName">Sélectionnez un instrument</h2><p id="marketSymbol" class="muted"></p></div>
-          <div class="market-quote"><strong id="marketPrice"></strong><p id="marketTimestamp"></p></div>
+          <div class="market-identity">
+            <div class="market-logo" id="marketLogo" aria-hidden="true"></div>
+            <div><h1 id="marketName">Sélectionnez un instrument</h1><p id="marketSymbol"></p></div>
+          </div>
+          <div class="market-quote">
+            <strong id="marketPrice"></strong><span id="marketChange"></span>
+          </div>
         </header>
         <div class="market-controls">
           <div id="marketPeriods" class="market-buttons" role="group" aria-label="Période du graphique">
-            <button type="button" data-period="1h">1H</button><button type="button" data-period="1d" aria-pressed="true">1D</button>
-            <button type="button" data-period="6m">6M</button><button type="button" data-period="1y">1Y</button>
-            <button type="button" data-period="all">All Time</button>
+            <button type="button" data-period="1h" aria-pressed="true">1H</button><button type="button" data-period="1d" aria-pressed="false">1D</button>
+            <button type="button" data-period="6m" aria-pressed="false">6M</button><button type="button" data-period="1y" aria-pressed="false">1Y</button>
+            <button type="button" data-period="all" aria-pressed="false">All Time</button>
           </div>
-          <div class="market-buttons" role="group" aria-label="Options du graphique">
-            <button type="button" id="marketStyle" aria-pressed="false">Courbe</button>
+          <div class="market-buttons">
             <button type="button" id="marketExtended" aria-pressed="true" hidden>Pré / post</button>
-            <button type="button" id="marketVolume" aria-pressed="true">Volumes</button>
-            <button type="button" id="marketZoomIn" aria-label="Zoom avant">+</button>
-            <button type="button" id="marketZoomOut" aria-label="Zoom arrière">−</button>
-            <button type="button" id="marketReset" title="Réinitialiser le zoom">↺</button>
-          </div>
-          <div class="market-buttons" role="group" aria-label="Mesure de rendement">
             <button type="button" id="marketMeasure" aria-pressed="false">↔ Mesurer</button>
             <label id="marketSideLabel" hidden><span class="market-visually-hidden">Sens de la position</span>
               <select id="marketSide"><option value="long">Long</option><option value="short">Short</option></select>
             </label>
           </div>
         </div>
-        <div id="marketMeasureResult" class="market-measure" role="status" hidden></div>
-        <div id="marketReadout" class="market-readout" aria-label="Données de la bougie"></div>
         <div class="market-plot">
-          <canvas id="marketCanvas" tabindex="0" role="img" aria-label="Graphique du cours. Utilisez les flèches pour consulter les bougies."></canvas>
+          <div id="marketCanvas" tabindex="0" role="group" aria-label="Graphique du cours. Faites glisser les échelles de temps et de prix pour les ajuster."></div>
+          <div class="market-overlay">
+            <div id="marketReadout" class="market-readout" aria-label="Données de la bougie"></div>
+            <div id="marketMeasureResult" class="market-measure" role="status" hidden></div>
+          </div>
           <p id="marketStatus" role="status">Chargement…</p>
         </div>
-        <footer id="marketResolution"></footer>
+        <footer class="market-footer">
+          <span id="marketResolution"></span>
+          <a href="https://www.tradingview.com/" target="_blank" rel="noopener">Lightweight Charts™ © TradingView, Inc.</a>
+        </footer>
       </section>
-      <aside class="card market-watch" aria-labelledby="watchTitle">
-        <h2 id="watchTitle">Liste de suivi</h2>
-        <form id="watchForm">
-          <label for="watchIdentifier">Ajouter un instrument</label>
-          <div><input id="watchIdentifier" name="identifier" placeholder="ISIN ou ticker" maxlength="40" required>
-          <button type="submit" class="primary-button">Ajouter</button></div>
+      <aside class="market-watch" aria-labelledby="watchTitle">
+        <div class="market-watch-heading">
+          <h2 id="watchTitle">Liste de suivi</h2>
+          <button type="button" id="watchToggle" aria-expanded="false" aria-controls="watchForm" aria-label="Ajouter un instrument">+</button>
+        </div>
+        <form id="watchForm" hidden>
+          <label for="watchIdentifier" class="market-visually-hidden">ISIN ou ticker</label>
+          <input id="watchIdentifier" name="identifier" placeholder="ISIN ou ticker" maxlength="40" required>
+          <button type="submit" class="primary-button">Ajouter</button>
         </form>
         <p id="watchStatus" role="status"></p>
-        <ul id="marketWatch"></ul>
+        <div class="watch-scroll">
+          <table class="watch-table">
+            <thead><tr><th scope="col">Instrument</th><th scope="col">Dernier</th><th scope="col">Var. jour</th><th scope="col">Var. %</th><th scope="col"><span class="market-visually-hidden">Suivi</span></th></tr></thead>
+            <tbody id="marketWatch"></tbody>
+          </table>
+        </div>
       </aside>
     </div>
   </main>
-  <script type="module" src="/trading.js?v=20261202-trading"></script>
+  <script type="module" src="/trading.js?v=20261202-chart"></script>
 </body>
 </html>

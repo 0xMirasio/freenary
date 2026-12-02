@@ -1,25 +1,87 @@
+import {
+  CandlestickSeries, ColorType, CrosshairMode, TickMarkType, createChart
+} from './vendor/lightweight-charts-5.2.0.mjs';
+
 const $ = selector => document.querySelector(selector);
-const canvas = $('#marketCanvas');
-const ctx = canvas.getContext('2d');
-const hour = 3600_000;
-const compact = new Intl.NumberFormat('fr-FR', { notation: 'compact', maximumFractionDigits: 2 });
+const chartHost = $('#marketCanvas');
 const decimal = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 });
-const percentage = new Intl.NumberFormat('fr-FR', { style: 'percent', maximumFractionDigits: 2, signDisplay: 'always' });
-const colors = { up: '#16866a', down: '#d34d55', pre: '#8a66c7', post: '#b67c28' };
+const signed = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4, signDisplay: 'exceptZero' });
+const percent = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2, signDisplay: 'exceptZero' });
+const palette = {
+  up: '#16886d', down: '#d34c5b', pre: '#8763bd', post: '#b4782c'
+};
 let instruments = [];
 let selected = '';
-let period = '1d';
+let period = '1h';
 let data;
-let view = { start: 0, end: 0 };
-let plot;
-let cursor = null;
-let drag = null;
-let measure = [];
-let measureEnabled = false;
-let line = false;
-let volume = true;
 let extended = true;
-let request = 0;
+let chartRequest = 0;
+let listRequest = 0;
+let measureActive = false;
+let candles = [];
+let keyboardIndex = null;
+
+const chart = createChart(chartHost, {
+  autoSize: true,
+  layout: {
+    background: { type: ColorType.Solid, color: '#ffffff' },
+    textColor: '#4d6257', fontSize: 11, attributionLogo: false
+  },
+  grid: { vertLines: { color: '#edf2ed' }, horzLines: { color: '#edf2ed' } },
+  crosshair: {
+    mode: CrosshairMode.Normal,
+    vertLine: { color: '#718a7d', labelBackgroundColor: '#3e5a4d' },
+    horzLine: { color: '#718a7d', labelBackgroundColor: '#3e5a4d' }
+  },
+  rightPriceScale: { borderColor: '#e1e9e1', minimumWidth: 65, scaleMargins: { top: 0.13, bottom: 0.09 } },
+  timeScale: {
+    borderColor: '#e1e9e1', timeVisible: true, secondsVisible: false,
+    barSpacing: 10, minBarSpacing: 0.02, rightOffset: 3,
+    lockVisibleTimeRangeOnResize: true, tickMarkFormatter: formatTick
+  },
+  localization: { locale: 'fr-FR', timeFormatter: time => formatTime(time, true) },
+  handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+  handleScale: {
+    axisPressedMouseMove: { time: true, price: true },
+    axisDoubleClickReset: { time: true, price: true },
+    mouseWheel: true, pinch: true
+  }
+});
+
+const series = chart.addSeries(CandlestickSeries, {
+  upColor: palette.up, downColor: palette.down,
+  borderVisible: false, wickUpColor: palette.up, wickDownColor: palette.down
+});
+
+const money = (value, currency) => Number.isFinite(value) ? `${decimal.format(value)} ${currency || ''}`.trim() : '—';
+const signedText = value => Number.isFinite(value) ? signed.format(value) : '—';
+const percentText = value => Number.isFinite(value) ? `${percent.format(value)} %` : '—';
+const direction = value => value > 0 ? 'market-up' : value < 0 ? 'market-down' : '';
+
+function exchangeDate(time, options) {
+  const date = new Date(Number(time) * 1000);
+  try {
+    return date.toLocaleString('fr-FR', { ...options, timeZone: data?.timezone || 'UTC' });
+  } catch {
+    return date.toLocaleString('fr-FR', { ...options, timeZone: 'UTC' });
+  }
+}
+function formatTime(time, full = false) {
+  return exchangeDate(time, {
+    dateStyle: full ? 'medium' : 'short',
+    ...(data?.interval === '1h' ? { timeStyle: 'short' } : {})
+  });
+}
+function formatTick(time, type) {
+  const options = {
+    [TickMarkType.Year]: { year: 'numeric' },
+    [TickMarkType.Month]: { month: 'short' },
+    [TickMarkType.DayOfMonth]: { day: 'numeric', month: 'short' },
+    [TickMarkType.Time]: { hour: '2-digit', minute: '2-digit' },
+    [TickMarkType.TimeWithSeconds]: { hour: '2-digit', minute: '2-digit' }
+  };
+  return exchangeDate(time, options[type] || { dateStyle: 'short' });
+}
 
 async function api(path, body) {
   const options = body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {};
@@ -30,36 +92,56 @@ async function api(path, body) {
   return result;
 }
 
-const money = (value, currency) => Number.isFinite(value) ? `${decimal.format(value)} ${currency || ''}`.trim() : '—';
-const pointDate = (time, dateOnly = false) => new Date(time * 1000).toLocaleString('fr-FR', {
-  dateStyle: dateOnly ? 'short' : 'medium', ...(!dateOnly ? {timeStyle:'short'} : {}),
-  ...(data?.timezone ? {timeZone:data.timezone} : {})
-});
-
-function element(tag, content, cls) {
+function el(tag, text, cls) {
   const node = document.createElement(tag);
-  if (content != null) node.textContent = content;
+  if (text != null) node.textContent = text;
   if (cls) node.className = cls;
   return node;
 }
 
+function logo(item, container = el('span', null, 'market-logo')) {
+  const symbol = item.symbol || item.identifier;
+  const previous = container.dataset.identifier;
+  container.dataset.identifier = item.identifier;
+  if (previous === item.identifier && container.querySelector('img')) return container;
+  container.replaceChildren(document.createTextNode(symbol.slice(0, 3)));
+  const img = el('img');
+  img.alt = '';
+  img.loading = 'lazy';
+  img.addEventListener('error', () => img.remove(), { once: true });
+  img.src = '/icons/' + encodeURIComponent(item.identifier) + '.png';
+  container.append(img);
+  return container;
+}
+
 function renderWatchlist() {
   const list = $('#marketWatch');
+  const scroll = list.closest('.watch-scroll');
+  const scrollPosition = scroll.scrollTop;
+  const focused = document.activeElement?.dataset.instrument;
   list.replaceChildren();
   for (const item of instruments) {
-    const row = element('li');
-    const button = element('button', null, 'market-instrument');
+    const row = el('tr');
+    const active = item.identifier === selected;
+    if (active) row.classList.add('market-selected');
+    const button = el('button', null, 'watch-instrument');
     button.type = 'button';
-    button.setAttribute('aria-current', String(item.identifier === selected));
-    const label = element('span');
-    label.append(element('strong', item.symbol || item.identifier),
-      element('small', item.name && item.name !== item.identifier ? item.name : item.identifier),
-      element('small', [item.symbol && item.symbol !== item.identifier ? item.identifier : '', ...item.sources].filter(Boolean).join(' · ')));
-    button.append(label, element('small', money(item.price, item.currency)));
+    button.dataset.instrument = item.identifier;
+    button.setAttribute('aria-current', String(active));
+    button.title = [item.name, item.identifier, ...item.sources].filter(Boolean).join(' · ');
+    const identity = el('span');
+    const symbol = item.symbol || item.identifier;
+    const detail = item.name && item.name !== symbol ? item.name : item.identifier;
+    identity.append(el('strong', symbol), el('small', detail));
+    button.append(logo(item), identity);
     button.addEventListener('click', () => select(item.identifier));
-    row.append(button);
+    const first = el('td');
+    first.append(button);
+    const price = el('td', Number.isFinite(item.price) ? decimal.format(item.price) : '—', 'watch-money');
+    if (item.currency) price.append(el('small', item.currency));
+    const actions = el('td');
     if (item.sources.includes('Suivi')) {
-      const remove = element('button', '×', 'market-remove');
+      const remove = el('button', '×', 'watch-remove');
       remove.type = 'button';
       remove.setAttribute('aria-label', `Retirer ${item.identifier} du suivi manuel`);
       remove.addEventListener('click', async () => {
@@ -72,326 +154,287 @@ function renderWatchlist() {
           remove.disabled = false;
         }
       });
-      row.append(remove);
+      actions.append(remove);
     }
+    row.append(first, price, el('td', signedText(item.change), direction(item.change)),
+      el('td', percentText(item.changePercent), direction(item.changePercent)), actions);
+    row.addEventListener('click', event => { if (!event.target.closest('button')) select(item.identifier); });
+    list.append(row);
+    if (focused === item.identifier) button.focus({ preventScroll: true });
+  }
+  if (!instruments.length) {
+    const row = el('tr');
+    const cell = el('td', 'Aucun instrument suivi.');
+    cell.colSpan = 5;
+    row.append(cell);
     list.append(row);
   }
-  if (!instruments.length) list.append(element('li', 'Aucun instrument suivi.'));
+  scroll.scrollTop = scrollPosition;
 }
 
-async function loadWatchlist(preferred = selected) {
-  ({ instruments } = await api('/api/trading'));
-  const next = instruments.find(item => item.identifier === preferred) || instruments[0];
-  if (next) await select(next.identifier, next.identifier === selected);
+async function loadWatchlist(preferred) {
+  const token = ++listRequest;
+  const result = await api('/api/trading');
+  if (token !== listRequest) return;
+  instruments = result.instruments;
+  const next = instruments.find(item => item.identifier === (preferred || selected)) || instruments[0];
+  if (next) await select(next.identifier, next.identifier === selected && Boolean(data));
   else {
-    request++;
+    chartRequest++;
     selected = '';
     data = undefined;
-    $('#marketName').textContent = 'Sélectionnez un instrument';
-    $('#marketSymbol').textContent = '';
-    $('#marketStatus').textContent = 'Ajoutez un instrument pour afficher son historique.';
+    candles = [];
+    series.setData([]);
+    ruler.clear();
     renderHeader();
-    draw();
+    renderWatchlist();
+    $('#marketStatus').textContent = 'Ajoutez un instrument pour afficher son historique.';
   }
-  renderWatchlist();
-}
-
-function chartBars() {
-  return (data?.bars || []).filter(bar => extended || !bar[6]);
-}
-
-function resetView() {
-  view = { start: 0, end: chartBars().length };
-  cursor = null;
 }
 
 async function select(identifier, preserveView = false) {
-  const current = ++request;
+  const token = ++chartRequest;
   const item = instruments.find(instrument => instrument.identifier === identifier);
   selected = identifier;
   renderWatchlist();
-  $('#marketName').textContent = item?.name || identifier;
-  $('#marketSymbol').textContent = identifier;
   if (!preserveView) {
     data = undefined;
-    measure = [];
-    resetView();
+    candles = [];
+    keyboardIndex = null;
+    series.setData([]);
+    ruler.clear();
     renderHeader();
-    draw();
   }
-  $('#marketStatus').textContent = preserveView && data?.bars?.length ? '' : 'Chargement des cotations…';
+  $('#marketStatus').textContent = preserveView && candles.length ? '' : 'Chargement des cotations…';
   try {
-    const query = new URLSearchParams({ identifier, period, extended: extended ? "1" : "0" });
+    const query = new URLSearchParams({ identifier, period, extended: extended ? '1' : '0' });
     const result = await api('/api/trading/history?' + query);
-    if (current !== request) return;
-    const wasFull = view.start === 0 && view.end === chartBars().length;
+    if (token !== chartRequest) return;
     data = result;
-    if (!preserveView || wasFull || view.end > chartBars().length) resetView();
-    $('#marketStatus').textContent = result.bars.length ? '' : 'Historique indisponible pour cette période et cet instrument.';
-    if (item && result.interval === '1h' && result.symbol) {
-      Object.assign(item, { symbol: result.symbol, name: result.name, price: result.price, currency: result.currency });
+    if (result.interval === '1h' && result.symbol && item) {
+      for (const key of ['symbol', 'name', 'price', 'currency', 'change', 'changePercent']) {
+        if (result[key] != null) item[key] = result[key];
+      }
     }
+    const logical = chart.timeScale().getVisibleLogicalRange();
+    const previousTail = candles.at(-1)?.time;
+    const wasAtTail = !logical || logical.to >= candles.length - 1;
+    candles = result.bars.map(([time, open, high, low, close, , phase]) => ({
+      time, open, high, low, close, phase,
+      ...(phase ? { color: palette[phase], wickColor: palette[phase], borderColor: palette[phase] } : {})
+    }));
+    chart.timeScale().applyOptions({ timeVisible: result.interval === '1h' });
+    series.setData(candles);
+    if (!preserveView) resetChart();
+    else if (!wasAtTail && logical) chart.timeScale().setVisibleLogicalRange(logical);
+    else if (previousTail !== candles.at(-1)?.time) chart.timeScale().scrollToPosition(3, false);
+    $('#marketStatus').textContent = candles.length ? '' : 'Historique indisponible pour cette période et cet instrument.';
     renderHeader();
     renderWatchlist();
-    draw();
   } catch (error) {
-    if (current === request) $('#marketStatus').textContent = error.message;
+    if (token === chartRequest) $('#marketStatus').textContent = error.message;
   }
 }
 
+function resetChart() {
+  series.priceScale().applyOptions({ autoScale: true });
+  if (!candles.length) return;
+  if (data.interval === '1h') {
+    chart.timeScale().applyOptions({ barSpacing: 10, rightOffset: 3 });
+    chart.timeScale().scrollToPosition(3, false);
+  } else chart.timeScale().fitContent();
+}
 function renderHeader() {
-  if (data?.name) $('#marketName').textContent = data.name;
-  if (data?.symbol) $('#marketSymbol').textContent = [data.symbol, selected !== data.symbol ? selected : ''].filter(Boolean).join(' · ');
-  $('#marketPrice').textContent = data?.price == null ? '' : money(data.price, data.currency);
-  $('#marketTimestamp').textContent = data?.asOf ? `Cours régulier · ${pointDate(data.asOf)}` : '';
-  const hasExtended = data?.hasExtended;
-  $('#marketExtended').hidden = !hasExtended;
+  const item = instruments.find(instrument => instrument.identifier === selected);
+  const title = data?.name || item?.name || selected || 'Sélectionnez un instrument';
+  $('#marketName').textContent = title;
+  $('#marketName').title = title;
+  const symbol = data?.symbol || item?.symbol;
+  $('#marketSymbol').textContent = [symbol, selected !== symbol ? selected : '', data?.currency].filter(Boolean).join(' · ');
+  const headerLogo = $('#marketLogo');
+  headerLogo.hidden = !item;
+  if (item) logo(item, headerLogo);
+  const price = data?.price ?? item?.price;
+  $('#marketPrice').textContent = Number.isFinite(price) ? money(price, data?.currency || item?.currency) : '';
+  const intraday = data?.change ?? item?.change;
+  const intradayPercent = data?.changePercent ?? item?.changePercent;
+  const change = $('#marketChange');
+  change.className = direction(intraday);
+  change.textContent = Number.isFinite(intraday) ? `${signedText(intraday)} (${percentText(intradayPercent)})` : '';
+  $('#marketExtended').hidden = !data?.hasExtended;
   const notes = [];
-  if (data?.bars?.length) {
-    notes.push(data.interval === '1h' ? 'Bougies horaires · dernière séance disponible' : 'Bougies journalières');
+  if (candles.length) {
+    notes.push(data.interval === '1h' ? 'Bougies horaires' : 'Bougies journalières');
     if (data.stale) notes.push('Historique en cache');
-    if (hasExtended && extended) notes.push('Violet : prémarché · ocre : postmarché');
-    if (data.timezone) notes.push(data.timezone);
+    if (data.hasExtended && extended) notes.push('Pré : violet · Post : ocre');
+    if (data.asOf) notes.push(`Dernier cours régulier ${formatTime(data.asOf)}`);
   }
   $('#marketResolution').textContent = notes.join(' · ');
-  renderMeasure();
+  renderReadout(candles.at(-1));
+}
+function renderReadout(bar) {
+  const node = $('#marketReadout');
+  if (!bar) { node.textContent = ''; return; }
+  const phase = bar.phase === 'pre' ? ' · Prémarché' : bar.phase === 'post' ? ' · Postmarché' : '';
+  node.textContent = `${formatTime(bar.time, true)}${phase} · O ${decimal.format(bar.open)} · H ${decimal.format(bar.high)} · B ${decimal.format(bar.low)} · C ${decimal.format(bar.close)}`;
 }
 
-function renderMeasure() {
-  const result = $('#marketMeasureResult');
-  result.hidden = !measureEnabled;
-  if (!measureEnabled) return;
-  if (measure.length < 2) {
-    result.textContent = measure.length ? 'Choisissez le niveau de sortie.' : 'Cliquez sur le niveau d’entrée, puis sur celui de sortie.';
-    return;
+class Ruler {
+  constructor() {
+    this.points = [];
+    this.preview = null;
+    this.view = { zOrder: () => 'top', renderer: () => this };
   }
-  const [entry, exit] = measure;
-  const short = $('#marketSide').value === 'short';
-  const difference = (exit.price - entry.price) * (short ? -1 : 1);
-  result.textContent = `${short ? 'Short' : 'Long'} ${percentage.format(difference / entry.price)} · ${money(difference, data.currency)} / part · ${money(entry.price, data.currency)} → ${money(exit.price, data.currency)} · hors frais`;
-}
+  attached(params) { this.requestUpdate = params.requestUpdate; }
+  paneViews() { return [this.view]; }
 
-function setViewport(start, end) {
-  const total = chartBars().length;
-  const count = Math.min(total, Math.max(Math.min(total, 4), end - start));
-  start = Math.max(0, Math.min(total - count, start));
-  view = { start, end: start + count };
-  cursor = null;
-  draw();
-}
-
-function zoom(factor, anchor = 0.5) {
-  const old = view.end - view.start;
-  const count = Math.min(chartBars().length, Math.max(4, Math.round(old * factor)));
-  const start = Math.round(view.start + (old - count) * anchor);
-  setViewport(start, start + count);
-}
-
-function groupForPixels(bars, step) {
-  if (step === 1) return bars;
-  const groups = [];
-  for (let i = 0; i < bars.length; i += step) {
-    const batch = bars.slice(i, i + step);
-    const quantities = batch.filter(bar => bar[5] != null);
-    groups.push([batch[0][0], batch[0][1], Math.max(...batch.map(bar => bar[2])),
-      Math.min(...batch.map(bar => bar[3])), batch.at(-1)[4],
-      quantities.length ? quantities.reduce((sum, bar) => sum + bar[5], 0) : null, null]);
+  clear() {
+    this.points = [];
+    this.preview = null;
+    this.update();
   }
-  return groups;
-}
-
-function draw() {
-  const width = canvas.clientWidth;
-  const height = canvas.clientHeight;
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = width * dpr;
-  canvas.height = height * dpr;
-  ctx.scale(dpr, dpr);
-  plot = null;
-  const visible = chartBars().slice(view.start, view.end);
-  if (!visible.length || width <= 95) {
-    $('#marketReadout').textContent = '';
-    return;
+  add(point) {
+    if (!point) return;
+    if (this.points.length === 2) this.points = [];
+    this.points.push(point);
+    this.preview = null;
+    this.update();
   }
-  const left = 5, right = width - 72, top = 14, bottom = height - 33;
-  const pricesBottom = volume ? bottom - 58 : bottom;
-  const low = Math.min(...visible.map(bar => bar[3]));
-  const high = Math.max(...visible.map(bar => bar[2]));
-  const margin = Math.max((high - low) * 0.08, Math.abs(high) * 0.001, 0.0001);
-  const min = low - margin, max = high + margin;
-  const y = value => pricesBottom - (value - min) / (max - min) * (pricesBottom - top);
-  const span = (right - left) / visible.length;
-  const x = index => left + (index + 0.5) * span;
-  const stride = Math.max(1, Math.ceil(visible.length / ((right - left) / 3)));
-  const bars = groupForPixels(visible, stride);
-  const xGroup = index => left + (index * stride + Math.min(stride, visible.length - index * stride) / 2) * span;
-  const maxVolume = Math.max(1, ...bars.map(bar => bar[5] || 0));
-  plot = { left, right, top, pricesBottom, bottom, visible, span, x, y, min, max };
-
-  ctx.font = '11px system-ui';
-  ctx.textBaseline = 'middle';
-  for (let i = 0; i <= 5; i++) {
-    const price = max - (max - min) * i / 5;
-    const yy = y(price);
-    stroke(left, yy, right, yy, '#e6e9e3');
-    ctx.fillStyle = '#526258';
-    ctx.fillText(decimal.format(price), right + 7, yy);
+  hover(point) {
+    if (this.points.length !== 1) return;
+    this.preview = point;
+    this.update();
   }
-
-  for (let i = 0; i < bars.length; i++) {
-    const bar = bars[i], xx = xGroup(i);
-    const color = colors[bar[6] || (bar[4] >= bar[1] ? 'up' : 'down')];
-    const thickness = Math.min(20, Math.max(1, span * stride * 0.64));
-    if (bar[6]) {
-      ctx.globalAlpha = 0.10;
-      ctx.fillStyle = color;
-      ctx.fillRect(xx - span/2, top, span, bottom - top);
-      ctx.globalAlpha = 1;
-    }
-    if (line) {
-      if (i) stroke(xGroup(i-1), y(bars[i-1][4]), xx, y(bar[4]), bar[6] ? color : '#296f5e', 1.6);
-      if (bars.length === 1) {
-        ctx.fillStyle = color;
-        ctx.fillRect(xx-3, y(bar[4])-3, 6, 6);
+  result(end = this.points[1] || this.preview) {
+    const start = this.points[0];
+    if (!start || !end || start.price === 0) return null;
+    const short = $('#marketSide').value === 'short';
+    const change = (end.price - start.price) * (short ? -1 : 1);
+    return { start, end, short, change, percent: change / Math.abs(start.price) * 100 };
+  }
+  update() {
+    this.requestUpdate?.();
+    const node = $('#marketMeasureResult');
+    node.hidden = !measureActive;
+    if (!measureActive) return;
+    const result = this.result(this.points[1] || null);
+    node.textContent = result
+      ? `${result.short ? 'Short' : 'Long'} ${percentText(result.percent)} · ${money(result.start.price, data?.currency)} → ${money(result.end.price, data?.currency)} · hors frais`
+      : this.points.length ? 'Choisissez le niveau de sortie.' : 'Choisissez un niveau d’entrée puis un niveau de sortie.';
+  }
+  draw(target) {
+    const start = this.points[0];
+    if (!start) return;
+    const point = value => [chart.timeScale().timeToCoordinate(value.time), series.priceToCoordinate(value.price)];
+    const [x1, y1] = point(start);
+    if (x1 == null || y1 == null) return;
+    const result = this.result();
+    target.useMediaCoordinateSpace(({ context, mediaSize }) => {
+      const ctx = context;
+      ctx.save();
+      const color = !result ? '#416879' : result.change > 0 ? '#087253' : result.change < 0 ? '#ba3043' : '#49665b';
+      ctx.strokeStyle = ctx.fillStyle = color;
+      ctx.lineWidth = 2;
+      if (result) {
+        const [x2, y2] = point(result.end);
+        if (x2 == null || y2 == null) { ctx.restore(); return; }
+        ctx.globalAlpha = 0.10;
+        ctx.fillRect(Math.min(x1, x2), Math.min(y1, y2), Math.max(2, Math.abs(x2-x1)), Math.max(2, Math.abs(y2-y1)));
+        ctx.globalAlpha = 1;
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(x2, y2, 4, 0, 2 * Math.PI); ctx.fill();
+        const label = percentText(result.percent);
+        ctx.font = 'bold 24px system-ui, sans-serif';
+        const width = ctx.measureText(label).width + 22;
+        const x = Math.max(3, Math.min(mediaSize.width - width - 3, (x1+x2-width)/2));
+        const y = Math.max(5, Math.min(mediaSize.height - 44, Math.min(y1,y2) - 48));
+        ctx.beginPath();
+        ctx.roundRect(x, y, width, 39, 7);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, x + width/2, y + 20);
       }
-    } else {
-      stroke(xx, y(bar[2]), xx, y(bar[3]), color);
       ctx.fillStyle = color;
-      ctx.fillRect(xx - thickness / 2, Math.min(y(bar[1]), y(bar[4])), thickness, Math.max(1, Math.abs(y(bar[1]) - y(bar[4]))));
-    }
-    if (volume && bar[5] != null) {
-      const volumeHeight = 46 * bar[5] / maxVolume;
-      ctx.globalAlpha = 0.46;
-      ctx.fillStyle = color;
-      ctx.fillRect(xx - thickness/2, bottom - volumeHeight, thickness, volumeHeight);
-      ctx.globalAlpha = 1;
-    }
-  }
-
-  const labels = Math.max(1, Math.min(visible.length, Math.floor((right-left)/92)));
-  for (let i = 0; i < labels; i++) {
-    const index = Math.floor((i + 0.5) * visible.length / labels);
-    const time = new Date(visible[index][0] * 1000);
-    const label = time.toLocaleString('fr-FR', {
-      ...(data.interval === '1h' ? {hour:'2-digit', minute:'2-digit'} : {month:'short', year:'2-digit'}),
-      timeZone: data.timezone || 'UTC'
+      ctx.beginPath(); ctx.arc(x1, y1, 4, 0, 2 * Math.PI); ctx.fill();
+      ctx.restore();
     });
-    ctx.fillStyle = '#526258';
-    ctx.fillText(label, x(index) - ctx.measureText(label).width / 2, bottom + 14);
   }
-  drawMeasurement();
-  if (cursor != null && visible[cursor]) {
-    const xx = x(cursor);
-    ctx.setLineDash([4, 4]);
-    stroke(xx, top, xx, bottom, '#657d70');
-    stroke(left, y(visible[cursor][4]), right, y(visible[cursor][4]), '#657d70');
-    ctx.setLineDash([]);
-  }
-  const bar = visible[cursor ?? visible.length - 1];
-  const phase = bar[6] === 'pre' ? ' · Prémarché' : bar[6] === 'post' ? ' · Postmarché' : '';
-  $('#marketReadout').textContent = `${pointDate(bar[0], data.interval === '1d')}${phase} · O ${decimal.format(bar[1])} · H ${decimal.format(bar[2])} · B ${decimal.format(bar[3])} · C ${decimal.format(bar[4])} · Vol. ${bar[5] == null ? '—' : compact.format(bar[5])}`;
 }
+const ruler = new Ruler();
+series.attachPrimitive(ruler);
 
-function stroke(x1, y1, x2, y2, color, size = 1) {
-  ctx.strokeStyle = color;
-  ctx.lineWidth = size;
-  ctx.beginPath();
-  ctx.moveTo(x1, y1);
-  ctx.lineTo(x2, y2);
-  ctx.stroke();
+function mousePoint(event) {
+  if (event.time == null || !event.point) return null;
+  const price = series.coordinateToPrice(event.point.y);
+  return Number.isFinite(price) ? { time: event.time, price } : null;
 }
-
-function drawMeasurement() {
-  if (!measureEnabled || !measure.length) return;
-  const points = measure.map(point => {
-    const index = plot.visible.findIndex(bar => bar[0] === point.time);
-    return index < 0 ? null : [plot.x(index), plot.y(point.price)];
-  });
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(plot.left, plot.top, plot.right - plot.left, plot.pricesBottom - plot.top);
-  ctx.clip();
-  if (points.length === 2 && points.every(Boolean)) stroke(...points[0], ...points[1], '#355d9a', 2);
-  ctx.fillStyle = '#355d9a';
-  for (const point of points.filter(Boolean)) {
-    ctx.beginPath();
-    ctx.arc(...point, 4, 0, 2 * Math.PI);
-    ctx.fill();
-  }
-  ctx.restore();
-}
-
-function hit(event) {
-  if (!plot) return null;
-  const bounds = canvas.getBoundingClientRect();
-  const x = event.clientX - bounds.left, y = event.clientY - bounds.top;
-  if (x < plot.left || x > plot.right || y < plot.top || y > plot.bottom) return null;
-  const index = Math.min(plot.visible.length - 1, Math.floor((x - plot.left) / plot.span));
-  const price = plot.max - (y - plot.top) / (plot.pricesBottom - plot.top) * (plot.max - plot.min);
-  return { index, price, priceArea: y <= plot.pricesBottom };
-}
-
-function addMeasure(index, price) {
-  if (!Number.isFinite(price) || price <= 0) return;
-  if (measure.length === 2) measure = [];
-  measure.push({ time: plot.visible[index][0], price });
-  renderMeasure();
-  draw();
-}
-
-canvas.addEventListener('pointermove', event => {
-  if (drag && !measureEnabled) {
-    const move = Math.round((drag.x - event.clientX) / drag.span);
-    if (move) setViewport(drag.start + move, drag.end + move);
-  } else {
-    const index = hit(event)?.index ?? null;
-    if (cursor !== index) { cursor = index; draw(); }
-  }
+chart.subscribeCrosshairMove(event => {
+  renderReadout(event.seriesData.get(series) || candles.at(-1));
+  if (measureActive) ruler.hover(mousePoint(event));
 });
-canvas.addEventListener('pointerdown', event => {
-  const point = hit(event);
-  if (!point) return;
-  if (measureEnabled) {
-    if (point.priceArea) addMeasure(point.index, point.price);
-  } else {
-    drag = { x: event.clientX, span: plot.span, ...view };
-    canvas.setPointerCapture(event.pointerId);
-  }
+let measureGesture = null;
+function chartPointer(event) {
+  const box = chartHost.getBoundingClientRect();
+  const x = event.clientX - box.left, y = event.clientY - box.top;
+  if (x < 0 || y < 0 || x >= chart.timeScale().width() || y >= box.height - chart.timeScale().height()) return null;
+  const time = chart.timeScale().coordinateToTime(x);
+  const price = series.coordinateToPrice(y);
+  return time != null && Number.isFinite(price) ? { time, price } : null;
+}
+chartHost.addEventListener('pointerdown', event => {
+  if (!measureActive || event.button !== 0) return;
+  const point = chartPointer(event);
+  if (point) measureGesture = { point, id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false };
 });
-for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(event, () => { drag = null; });
-canvas.addEventListener('pointerleave', () => { cursor = null; draw(); });
-canvas.addEventListener('wheel', event => {
-  if (!plot || !event.ctrlKey && !event.metaKey) return;
-  event.preventDefault();
-  const anchor = (hit(event)?.index ?? plot.visible.length/2) / plot.visible.length;
-  zoom(event.deltaY < 0 ? 0.75 : 1.35, anchor);
-}, { passive:false });
-canvas.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && measureEnabled) { $('#marketMeasure').click(); return; }
-  if (!plot) return;
-  if (event.key === 'Enter' && measureEnabled) {
-    const index = cursor ?? plot.visible.length-1;
-    addMeasure(index, plot.visible[index][4]);
-  }
+chartHost.addEventListener('pointermove', event => {
+  const gesture = measureGesture;
+  if (gesture?.id !== event.pointerId || gesture.dragged) return;
+  if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) <= 5) return;
+  gesture.dragged = true;
+  ruler.clear();
+  ruler.add(gesture.point);
+  ruler.hover(chartPointer(event));
+});
+chartHost.addEventListener('pointerup', event => {
+  const gesture = measureGesture;
+  if (gesture?.id !== event.pointerId) return;
+  measureGesture = null;
+  const point = chartPointer(event);
+  if (point) ruler.add(point);
+});
+for (const name of ['pointercancel', 'pointerleave']) {
+  chartHost.addEventListener(name, () => { measureGesture = null; });
+}
+chartHost.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && measureActive) { $('#marketMeasure').click(); return; }
+  if (!candles.length) return;
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
     event.preventDefault();
-    cursor = Math.max(0, Math.min(plot.visible.length-1, (cursor ?? plot.visible.length-1) + (event.key === 'ArrowLeft' ? -1 : 1)));
-    draw();
+    keyboardIndex = Math.max(0, Math.min(candles.length-1, (keyboardIndex ?? candles.length-1) + (event.key === 'ArrowLeft' ? -1 : 1)));
+    const bar = candles[keyboardIndex];
+    const range = chart.timeScale().getVisibleLogicalRange();
+    if (range && (keyboardIndex < range.from || keyboardIndex > range.to)) {
+      const size = range.to - range.from;
+      const from = keyboardIndex < range.from ? keyboardIndex - 2 : keyboardIndex - size + 2;
+      chart.timeScale().setVisibleLogicalRange({ from, to: from + size });
+    }
+    chart.setCrosshairPosition(bar.close, bar.time, series);
+    renderReadout(bar);
+  }
+  if (event.key === 'Enter' && measureActive) {
+    const bar = candles[keyboardIndex ?? candles.length - 1];
+    ruler.add({ time: bar.time, price: bar.close });
   }
 });
 
 $('#marketPeriods').addEventListener('click', event => {
   const button = event.target.closest('[data-period]');
-  if (!button) return;
+  if (!button || period === button.dataset.period) return;
   period = button.dataset.period;
   for (const option of $('#marketPeriods').querySelectorAll('button')) option.setAttribute('aria-pressed', String(option === button));
   if (selected) select(selected);
-});
-$('#marketStyle').addEventListener('click', event => {
-  line = !line; event.currentTarget.setAttribute('aria-pressed', String(line)); draw();
-});
-$('#marketVolume').addEventListener('click', event => {
-  volume = !volume; event.currentTarget.setAttribute('aria-pressed', String(volume)); draw();
 });
 $('#marketExtended').addEventListener('click', event => {
   extended = !extended;
@@ -399,18 +442,21 @@ $('#marketExtended').addEventListener('click', event => {
   if (selected) select(selected);
 });
 $('#marketMeasure').addEventListener('click', event => {
-  measureEnabled = !measureEnabled;
-  measure = [];
-  event.currentTarget.setAttribute('aria-pressed', String(measureEnabled));
-  $('#marketSideLabel').hidden = !measureEnabled;
-  canvas.style.cursor = measureEnabled ? 'crosshair' : '';
-  renderMeasure(); draw();
+  measureActive = !measureActive;
+  measureGesture = null;
+  event.currentTarget.setAttribute('aria-pressed', String(measureActive));
+  $('#marketSideLabel').hidden = !measureActive;
+  chartHost.classList.toggle('market-measuring', measureActive);
+  chart.applyOptions({ handleScroll: { pressedMouseMove: !measureActive } });
+  ruler.clear();
 });
-$('#marketSide').addEventListener('change', renderMeasure);
-$('#marketZoomIn').addEventListener('click', () => zoom(0.7));
-$('#marketZoomOut').addEventListener('click', () => zoom(1.43));
-$('#marketReset').addEventListener('click', () => { resetView(); draw(); });
-
+$('#marketSide').addEventListener('change', () => ruler.update());
+$('#watchToggle').addEventListener('click', event => {
+  const form = $('#watchForm');
+  form.hidden = !form.hidden;
+  event.currentTarget.setAttribute('aria-expanded', String(!form.hidden));
+  if (!form.hidden) $('#watchIdentifier').focus();
+});
 $('#watchForm').addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -420,23 +466,24 @@ $('#watchForm').addEventListener('submit', async event => {
   try {
     const result = await api('/api/trading/watchlist', { identifier: form.elements.identifier.value });
     form.reset();
+    form.hidden = true;
+    $('#watchToggle').setAttribute('aria-expanded', 'false');
     await loadWatchlist(result.identifier);
   } catch (error) {
     $('#watchStatus').textContent = error.message;
   } finally { button.disabled = false; }
 });
-
 $('#tradingAccount').addEventListener('click', async () => {
   await api('/api/auth/logout', {});
   location.replace('/auth.html');
 });
-new ResizeObserver(draw).observe(canvas);
+
 async function refresh() {
   try { await loadWatchlist(); }
   catch (error) { $('#marketStatus').textContent = error.message; }
 }
-api('/api/auth/me').then(({user}) => {
-  $('#tradingAccount').textContent = user.name.split(/\s+/).map(part => part[0]).join('').slice(0,2).toUpperCase();
+api('/api/auth/me').then(({ user }) => {
+  $('#tradingAccount').textContent = user.name.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase();
   refresh();
 }).catch(error => { $('#marketStatus').textContent = error.message; });
-setInterval(refresh, hour);
+setInterval(refresh, 3600_000);

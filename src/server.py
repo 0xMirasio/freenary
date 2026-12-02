@@ -264,7 +264,7 @@ def parse_csv_text(text):
 
 def read_rows(path):
     rows, errors = parse_csv_text(path.read_text(encoding="utf-8-sig"))
-    if errors:
+    if errors and not (not rows and errors == ["le fichier ne contient aucune position"]):
         raise ValueError("; ".join(errors))
     return rows
 
@@ -513,6 +513,69 @@ def save_import(user_id, text, filename):
     return target
 
 
+EMPTY_PORTFOLIO_CSV = "ISIN;groups_name;total_share;PRU;name;currency\n"
+
+
+def portfolio_csv_records(text):
+    try:
+        dialect = csv.Sniffer().sniff(text[:4096], delimiters=";,\t")
+    except csv.Error:
+        dialect = csv.excel()
+        dialect.delimiter = ";"
+    reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")), dialect=dialect)
+    return list(reader.fieldnames or []), list(reader), dialect
+
+
+def serialize_portfolio_csv(fields, records, dialect):
+    output = io.StringIO(newline="")
+    writer = csv.DictWriter(output, fieldnames=fields, dialect=dialect, extrasaction="ignore")
+    writer.writeheader()
+    writer.writerows(records)
+    return output.getvalue()
+
+
+def portfolio_csv_export(user_id):
+    with portfolio_lock(user_id):
+        source = source_for(user_id)
+        text = source.read_text(encoding="utf-8-sig") if source else EMPTY_PORTFOLIO_CSV
+        fields, records, dialect = portfolio_csv_records(text)
+        active = []
+        for record in records:
+            row = clean_row(record)
+            if row["identifier"] == "LIQUIDITY_EURO" or float(row["shares"].replace(",", ".")) > 0:
+                active.append(record)
+        return serialize_portfolio_csv(fields, active, dialect)
+
+
+def remove_real_cash(user_id, data):
+    group = str(data.get("group") or "").strip()
+    if not group or data.get("confirmed") is not True:
+        raise ValueError("Confirmez la suppression de cette ligne de liquidités.")
+    amount = positive_number(data.get("shares"), "Montant de la ligne", allow_zero=True)
+    with portfolio_lock(user_id):
+        source = source_for(user_id)
+        if source is None:
+            raise ValueError("Ligne de liquidités introuvable.")
+        fields, records, dialect = portfolio_csv_records(source.read_text(encoding="utf-8-sig"))
+        for index, record in enumerate(records):
+            row = clean_row(record)
+            if (row["identifier"] == "LIQUIDITY_EURO" and row["group"] == group
+                    and float(row["shares"].replace(",", ".")) == amount):
+                del records[index]
+                break
+        else:
+            raise ValueError("Cette ligne de liquidités a changé. Actualisez le portefeuille.")
+        text = serialize_portfolio_csv(fields, records, dialect)
+        with db_connect() as db:
+            db.execute(
+                "INSERT INTO portfolios(user_id,csv_text,filename,updated_at) VALUES(?,?,?,?) "
+                "ON CONFLICT(user_id) DO UPDATE SET csv_text=excluded.csv_text,updated_at=excluded.updated_at",
+                (user_id, text, source.name, int(time.time())),
+            )
+        with CACHE_LOCK:
+            CACHE.pop(str(source), None)
+
+
 def real_trade(user_id, data):
     identifier = str(data.get("identifier") or "").strip().upper()
     if identifier == "LIQUIDITY_EURO" or not identifier or len(identifier) > 40 or not all(c.isascii() and (c.isalnum() or c in ".^=-") for c in identifier):
@@ -537,15 +600,8 @@ def real_trade(user_id, data):
     with portfolio_lock(user_id):
         source = source_for(user_id)
         source_name = source.name if source else "portfolio.csv"
-        text = source.read_text(encoding="utf-8-sig") if source else "ISIN;groups_name;total_share;PRU;name;currency\n"
-        try:
-            dialect = csv.Sniffer().sniff(text[:4096], delimiters=";,\t")
-        except csv.Error:
-            dialect = csv.excel
-            dialect.delimiter = ";"
-        reader = csv.DictReader(io.StringIO(text), dialect=dialect)
-        fieldnames = list(reader.fieldnames or [])
-        records = list(reader)
+        text = source.read_text(encoding="utf-8-sig") if source else EMPTY_PORTFOLIO_CSV
+        fieldnames, records, dialect = portfolio_csv_records(text)
         def norm(row):
             return {str(k or "").strip().lower(): str(v or "").strip() for k,v in row.items()}
         matches = [r for r in records if (norm(r).get("isin") or norm(r).get("indicatif") or norm(r).get("identifier") or "").upper() == identifier
@@ -610,9 +666,7 @@ def real_trade(user_id, data):
                 elif low == "pru": target[key] = native_pru
                 elif low == "pru_eur": target[key] = f"{avg_eur:.10f}" if side == "edit" and currency == "USD" else ""
                 elif low == "name" and not target.get(key): target[key]=name
-        output=io.StringIO(newline="")
-        writer=csv.DictWriter(output,fieldnames=fieldnames,dialect=dialect,extrasaction="ignore")
-        writer.writeheader(); writer.writerows(records)
+        updated_csv = serialize_portfolio_csv(fieldnames, records, dialect)
         with db_connect() as db:
             db.execute("BEGIN IMMEDIATE")
             saved_portfolio = db.execute("SELECT filename FROM portfolios WHERE user_id=?", (user_id,)).fetchone()
@@ -620,7 +674,7 @@ def real_trade(user_id, data):
             db.execute(
                 "INSERT INTO portfolios(user_id,csv_text,filename,updated_at) VALUES(?,?,?,?) "
                 "ON CONFLICT(user_id) DO UPDATE SET csv_text=excluded.csv_text,updated_at=excluded.updated_at",
-                (user_id, output.getvalue(), filename, int(time.time())),
+                (user_id, updated_csv, filename, int(time.time())),
             )
             db.execute("INSERT INTO real_trades(user_id,identifier,name,group_name,side,shares,price,currency,original_price,fx_rate,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                        (user_id,identifier,name,group,side,shares,price_eur,currency,original_price,rate,int(time.time()*1000)))
@@ -776,6 +830,7 @@ trading_service = TradingService(
     lambda text: parse_csv_text(DEFAULT_CSV.read_text(encoding="utf-8-sig") if text is None else text)[0],
     lambda identifier: resolve_asset(clean_row({"identifier": identifier})).get("symbol") or identifier,
     trading_market,
+    lambda identifier, symbol: ensure_icon(identifier, symbol, ICON_DOMAINS.get(identifier, "")),
 )
 
 
@@ -908,7 +963,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json(200, {"instruments": trading_service.instruments(user["id"])})
                 query = parse_qs(parsed.query)
                 return self.send_json(200, trading_service.history(user["id"],
-                                     query.get("identifier", [""])[0], query.get("period", ["1d"])[0],
+                                     query.get("identifier", [""])[0], query.get("period", ["1h"])[0],
                                      query.get("extended", ["1"])[0] != "0"))
             except ValueError as error:
                 return self.send_json(400, {"error": str(error)})
@@ -939,6 +994,22 @@ class Handler(SimpleHTTPRequestHandler):
         if parsed.path == "/api/auth/me":
             user = self.current_user()
             return self.send_json(200 if user else 401, {"user": user} if user else {"error": "authentication_required"})
+        if parsed.path == "/api/portfolio/export":
+            user = self.require_user()
+            if not user:
+                return
+            try:
+                content = portfolio_csv_export(user["id"]).encode("utf-8-sig")
+            except (OSError, ValueError):
+                return self.send_json(500, {"error": "Export du portefeuille impossible."})
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="assets.csv"')
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
+            return
         if parsed.path == "/api/portfolio":
             user = self.require_user()
             if not user:
@@ -969,6 +1040,15 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ValueError("Données invalides.")
                 identifier = trading_service.watch(user["id"], data.get("identifier"), data.get("remove") is True)
                 return self.send_json(200, {"identifier": identifier})
+            if parsed.path == "/api/portfolio/cash/remove":
+                user = self.require_user()
+                if not user:
+                    return
+                data = self.json_body()
+                if not isinstance(data, dict):
+                    raise ValueError("Données invalides.")
+                remove_real_cash(user["id"], data)
+                return self.send_json(200, build_portfolio(user["id"], True))
             if parsed.path in {"/api/portfolio/trade", "/api/portfolio/position/edit"}:
                 user = self.require_user()
                 if not user:
