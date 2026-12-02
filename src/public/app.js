@@ -87,8 +87,17 @@ function drawChart() {
 
 const positionsTable = createPositionTable({
   table:$('#positionsTable'),body:$('#assetRows'),search:$('#searchInput'),groupButton:$('#groupToggle'),variationSelect:$('#variationSelect'),
-  actions:a=>a.isCash?'—':`<button type="button" class="soft-button real-sell-position" data-index="${a.originalIndex}">Vendre</button>`,
-  onAction:event=>{const button=event.target.closest('.real-sell-position');if(button)openRealSell(portfolio.assets[Number(button.dataset.index)]);},
+  actions:asset=>asset.isCash?'—':`<div class="position-row-actions">
+    <button type="button" class="soft-button real-edit-position" data-index="${asset.originalIndex}">Modifier</button>
+    <button type="button" class="soft-button real-sell-position" data-index="${asset.originalIndex}">Vendre</button>
+  </div>`,
+  onAction:event=>{
+    const button=event.target.closest('.real-edit-position,.real-sell-position');
+    if (!button) return;
+    const asset=portfolio.assets[Number(button.dataset.index)];
+    if (button.classList.contains('real-edit-position')) openRealEdit(asset);
+    else openRealSell(asset);
+  },
   onAccount:openAccount,emptyText:'Votre portefeuille est vide. Importez un CSV pour ajouter vos investissements.'
 });
 function renderAssets() { positionsTable.update(portfolio.assets.map((asset,index)=>({...asset,originalIndex:index})),portfolio.value); }
@@ -107,7 +116,101 @@ function renderPages(nav,total,current,setPage) {
   nav.onclick=event=>{const button=event.target.closest('[data-page]');if(button&&!button.disabled){setPage(Number(button.dataset.page));}};
 }
 function tradePrice(t){return t.currency==='USD'?`${dollars.format(t.original_price)}<small class="table-note">${operationEuros.format(t.price)} · 1 USD = ${operationNumber.format(t.fx_rate)} EUR</small>`:operationEuros.format(t.price);}
-function renderRealHistory(){const trades=portfolio.trades||[],pages=Math.max(1,Math.ceil(trades.length/pageSize));realHistoryPage=Math.min(realHistoryPage,pages);const items=trades.slice((realHistoryPage-1)*pageSize,realHistoryPage*pageSize);$('#realTradeHistory').innerHTML=items.length?items.map(t=>`<tr><td>${new Date(t.recorded_at).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short'})}</td><td><span class="trade-side ${t.side==='buy'?'buy':'sell'}">${t.side==='buy'?'Achat':'Vente'}</span></td><td>${escapeHtml(t.identifier)}<small class="table-note">${escapeHtml(t.name)} · ${escapeHtml(t.group_name)}</small></td><td>${operationNumber.format(t.shares)}</td><td>${tradePrice(t)}</td><td>${t.currency==='USD'?dollars.format(t.shares*t.original_price)+`<small class="table-note">${operationEuros.format(t.shares*t.price)}</small>`:operationEuros.format(t.shares*t.price)}</td></tr>`).join(''):'<tr><td colspan="6" class="empty-paper">Vos achats et ventes apparaîtront ici.</td></tr>';renderPages($('#realTradePages'),trades.length,realHistoryPage,page=>{realHistoryPage=page;renderRealHistory();});}
+function renderRealHistory() {
+  const trades=portfolio.trades||[];
+  realHistoryPage=Math.min(realHistoryPage,Math.max(1,Math.ceil(trades.length/pageSize)));
+  const items=trades.slice((realHistoryPage-1)*pageSize,realHistoryPage*pageSize);
+  const labels={buy:'Achat',sell:'Vente',edit:'Correction'};
+  $('#realTradeHistory').innerHTML=items.map(trade=>{
+    const amount=operationEuros.format(trade.shares*trade.price);
+    const total=trade.side==='edit'?'—':trade.currency==='USD'
+      ?dollars.format(trade.shares*trade.original_price)+`<small class="table-note">${amount}</small>`:amount;
+    return `<tr><td>${new Date(trade.recorded_at).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short'})}</td>
+      <td><span class="trade-side ${trade.side==='buy'?'buy':trade.side==='sell'?'sell':''}">${labels[trade.side]||'Opération'}</span></td>
+      <td>${escapeHtml(trade.identifier)}<small class="table-note">${escapeHtml(trade.name)} · ${escapeHtml(trade.group_name)}</small></td>
+      <td>${operationNumber.format(trade.shares)}</td><td>${tradePrice(trade)}${trade.side==='edit'?'<small class="table-note">Nouveau PRU</small>':''}</td>
+      <td>${total}</td></tr>`;
+  }).join('') || '<tr><td colspan="6" class="empty-paper">Vos opérations et corrections apparaîtront ici.</td></tr>';
+  renderPages($('#realTradePages'),trades.length,realHistoryPage,page=>{
+    realHistoryPage=page;
+    renderRealHistory();
+  });
+}
+
+const editDialog=$('#realEditDialog');
+const editForm=$('#realEditForm');
+let editingAsset=null;
+
+function setEditCurrency() {
+  const usd=editForm.elements.currency.value==='USD';
+  editForm.elements.fxRate.disabled=!usd;
+  editForm.elements.fxRate.required=usd;
+  $('#realEditFxFields').hidden=!usd;
+  $('#realEditPriceLabel').textContent=`PRU par action (${usd?'USD':'EUR'})`;
+}
+
+function openRealEdit(asset) {
+  editingAsset=asset;
+  editForm.reset();
+  $('#realEditTitle').textContent=`${asset.name} · ${asset.group}`;
+  $('#realEditError').textContent='';
+  const position=portfolio.assets.filter(row=>row.id.toUpperCase()===asset.id.toUpperCase()&&row.group===asset.group);
+  const shares=position.reduce((total,row)=>total+row.shares,0);
+  const averageEur=position.reduce((total,row)=>total+row.shares*row.pruEur,0)/shares;
+  const usd=asset.pruQuoteCurrency==='USD';
+  const averageUsd=usd?position.reduce((total,row)=>total+row.shares*row.pruQuote,0)/shares:null;
+  editForm.elements.shares.value=shares;
+  editForm.elements.currency.value=usd?'USD':'EUR';
+  const price=usd?averageUsd:averageEur;
+  editForm.elements.pru.value=Number.isFinite(price)?price:'';
+  if (usd) editForm.elements.fxRate.value=averageUsd>0&&averageEur>0?averageEur/averageUsd:asset.fx||'';
+  setEditCurrency();
+  editDialog.showModal();
+  editForm.elements.pru.focus();
+}
+
+editForm.elements.currency.addEventListener('change',()=>{
+  editForm.elements.pru.value='';
+  editForm.elements.fxRate.value='';
+  setEditCurrency();
+});
+$('#realEditFxButton').addEventListener('click',async ()=>{
+  const asset=editingAsset;
+  try {
+    const {rate}=await api('/api/virtual/fx?currency=USD');
+    if (editDialog.open&&asset===editingAsset&&editForm.elements.currency.value==='USD') editForm.elements.fxRate.value=rate;
+  } catch(error) {
+    if (editDialog.open) $('#realEditError').textContent=error.message;
+  }
+});
+for (const selector of ['#closeRealEdit','#cancelRealEdit']) {
+  $(selector).addEventListener('click',()=>editDialog.close());
+}
+editForm.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const button=editForm.querySelector('button[type="submit"]');
+  button.disabled=true;
+  $('#realEditError').textContent='';
+  try {
+    const values=Object.fromEntries(new FormData(editForm));
+    const {id:identifier,group,name}=editingAsset;
+    const response=await fetch('/api/portfolio/position/edit',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({...values,identifier,group,name})
+    });
+    if (response.status===401) return location.replace('/auth.html');
+    const result=await response.json();
+    if (!response.ok) throw new Error(result.error||'Correction impossible.');
+    portfolio=result;
+    realHistoryPage=1;
+    editDialog.close();
+    render();
+    toast('Position corrigée');
+  } catch(error) {
+    $('#realEditError').textContent=error.message;
+  } finally { button.disabled=false; }
+});
+
 function renderRealTradePreview(){const form=$('#realTradeForm'),usd=form.elements.currency.value==='USD',price=Number(form.elements.price.value),shares=Number(form.elements.shares.value),rate=usd?Number(form.elements.fxRate.value):1;$('#realTradeTotal').textContent=price>0&&shares>0&&rate>0?`Montant estimé : ${usd?new Intl.NumberFormat('fr-FR',{style:'currency',currency:'USD',maximumFractionDigits:2}).format(price*shares)+' ≈ ':''}${operationEuros.format(price*shares*rate)}`:'';}
 async function lookupRealQuote(){const identifier=$('#realTradeForm').elements.identifier.value.trim();if(!identifier)return;try{const quote=await api('/api/virtual/quote?identifier='+encodeURIComponent(identifier));if($('#realTradeForm').elements.identifier.value.trim()!==identifier)return;realQuoteName=quote.name;const form=$('#realTradeForm'),usd=quote.currency==='USD';form.elements.currency.value=usd?'USD':'EUR';form.elements.price.value=usd||quote.currency==='EUR'?quote.originalPrice:quote.priceEur;form.elements.fxRate.value=usd?quote.fxRate:'';form.elements.fxRate.disabled=!usd;form.elements.fxRate.required=usd;$('#realFxFields').hidden=!usd;$('#realPriceLabel').textContent=`Prix d’achat par action (${usd?'USD $':'EUR €'})`;$('#realQuoteStatus').textContent=`${quote.name} · ${quote.identifier} · ${quote.currency} ${quote.originalPrice}`;renderRealTradePreview();}catch(error){$('#realQuoteStatus').textContent=error.message;}}
 function openRealSell(asset){realSellPosition=asset;const form=$('#realSellForm');$('#realSellTitle').textContent=`${asset.name} · ${asset.group}`;$('#realSellInfo').textContent=`Disponible : ${decimal.format(asset.shares)} actions. Le produit de la vente sera ajouté au journal.`;form.reset();form.elements.mode.value='all';form.elements.currency.value=asset.currency==='USD'?'USD':'EUR';form.elements.fxRate.value=asset.currency==='USD'?(asset.fx||''):'';form.elements.fxRate.disabled=asset.currency!=='USD';form.elements.fxRate.required=asset.currency==='USD';$('#realSellFxFields').hidden=asset.currency!=='USD';$('#realSellPriceLabel').textContent=`Prix de vente par action (${asset.currency==='USD'?'USD $':'EUR €'})`;$('#realSellSharesField').hidden=true;form.elements.shares.disabled=true;form.elements.shares.max=asset.shares;$('#realSellError').textContent='';$('#realSellPreview').textContent='';$('#realSellDialog').showModal();}

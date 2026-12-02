@@ -212,7 +212,7 @@ def clean_row(raw):
         "identifier": identifier.strip(),
         "group": (row.get("groups_name") or row.get("group_name") or row.get("group") or "").strip(),
         "shares": (row.get("total_share") or row.get("share") or row.get("shares") or "").strip(),
-        "pru": row.get("pru", "").strip(), "lei": row.get("lei", "").strip(),
+        "pru": row.get("pru", "").strip(), "pru_eur": row.get("pru_eur", ""), "lei": row.get("lei", "").strip(),
         "symbol": row.get("symbol", "").strip(), "name": row.get("name", "").strip(),
         "sector": row.get("sector", "").strip(), "currency": row.get("currency", "").strip(),
         "current_price": row.get("current_price", "").strip(), "icon_domain": row.get("icon_domain", "").strip(),
@@ -420,6 +420,16 @@ def ensure_icon(identifier, symbol, domain):
     return False
 
 
+def cost_basis_eur(row, pru, currency, rates):
+    try:
+        fixed = float(row.get("pru_eur", ""))
+        if math.isfinite(fixed) and fixed >= 0:
+            return fixed
+    except (TypeError, ValueError):
+        pass
+    return pru * rates.get(currency, 1.0)
+
+
 def finish_asset(item, rates):
     row, index, resolved, market = item["row"], item["index"], item["resolved"], item["market"]
     is_cash = row["identifier"] == "LIQUIDITY_EURO"
@@ -431,7 +441,7 @@ def finish_asset(item, rates):
     rate = rates.get(currency, 1.0)
     usd_rate = rates.get("USD", .86) or .86
     pru, pru_currency = parse_money(row["pru"])
-    pru_eur = None if is_cash else pru * rates.get(pru_currency, 1.0)
+    pru_eur = None if is_cash else cost_basis_eur(row, pru, pru_currency, rates)
     pru_usd = None if pru_eur is None else pru_eur / usd_rate
     price_eur = price * rate if price is not None else None
     price_usd = price_eur / usd_rate if price_eur is not None else None
@@ -509,8 +519,8 @@ def real_trade(user_id, data):
         raise ValueError("Indiquez un ticker ou un ISIN valide.")
     group = str(data.get("group") or "").strip()[:200]
     side = data.get("side")
-    if not group or side not in ("buy", "sell"):
-        raise ValueError("Indiquez une enveloppe et un achat ou une vente.")
+    if not group or side not in ("buy", "sell", "edit"):
+        raise ValueError("Indiquez une enveloppe et une opération valide.")
     shares = float(str(data.get("shares") or "").replace(",", "."))
     original_price = float(str(data.get("price", "")).replace(",", "."))
     currency = data.get("currency", "EUR")
@@ -562,21 +572,26 @@ def real_trade(user_id, data):
                 if remaining <= 1e-10: break
             name = norm(matches[0]).get("name") or str(data.get("name") or identifier)
         else:
-            name = str(data.get("name") or (norm(matches[0]).get("name") if matches else identifier))[:120]
-            cost_eur = 0.0
-            currencies = []
-            for record in matches:
-                row = norm(record)
-                qty = float((row.get("total_share") or row.get("share") or row.get("shares") or "0").replace(",", ".") or 0)
-                pru, pru_currency = parse_money(row.get("pru", "0"))
-                currencies.append(pru_currency)
-                cost_eur += qty * pru
-            old_rates = fx_rates(currencies) if currencies else {"EUR":1.0}
-            cost_eur = sum(float((norm(r).get("total_share") or norm(r).get("share") or norm(r).get("shares") or "0").replace(",", ".") or 0) * parse_money(norm(r).get("pru", "0"))[0] * old_rates.get(parse_money(norm(r).get("pru", "0"))[1], 1.0) for r in matches)
-            new_shares = current_shares + shares
-            if new_shares > 1e9:
-                raise ValueError("Quantité totale trop élevée.")
-            avg_eur = (cost_eur + price_eur*shares) / new_shares
+            if side == "edit":
+                if current_shares <= 0:
+                    raise ValueError("Position réelle introuvable.")
+                name = norm(matches[0]).get("name") or str(data.get("name") or identifier)[:120]
+                new_shares, avg_eur = shares, price_eur
+                native_pru = f"${original_price:.10f}" if currency == "USD" else f"€{original_price:.10f}"
+                if currency == "USD" and not any(key.strip().lower() == "pru_eur" for key in fieldnames):
+                    fieldnames.append("pru_eur")
+            else:
+                name = str(data.get("name") or (norm(matches[0]).get("name") if matches else identifier) or identifier)[:120]
+                existing = [clean_row(record) for record in matches]
+                price_inputs = [parse_money(row["pru"]) for row in existing]
+                old_rates = fx_rates([unit_currency for _, unit_currency in price_inputs])
+                cost_eur = sum(float(row["shares"].replace(",", ".")) * cost_basis_eur(row, price, unit_currency, old_rates)
+                               for row, (price, unit_currency) in zip(existing, price_inputs))
+                new_shares = current_shares + shares
+                if new_shares > 1e9:
+                    raise ValueError("Quantité totale trop élevée.")
+                avg_eur = (cost_eur + price_eur * shares) / new_shares
+                native_pru = f"€{avg_eur:.8f}"
             for index,record in enumerate(matches):
                 if index: records.remove(record)
             if matches:
@@ -592,7 +607,8 @@ def real_trade(user_id, data):
             for key in fieldnames:
                 low=key.lower().strip()
                 if low in ("total_share","share","shares"): target[key]=format(new_shares,".10f").rstrip("0").rstrip(".")
-                elif low == "pru": target[key]=f"€{avg_eur:.8f}"
+                elif low == "pru": target[key] = native_pru
+                elif low == "pru_eur": target[key] = f"{avg_eur:.10f}" if side == "edit" and currency == "USD" else ""
                 elif low == "name" and not target.get(key): target[key]=name
         output=io.StringIO(newline="")
         writer=csv.DictWriter(output,fieldnames=fieldnames,dialect=dialect,extrasaction="ignore")
@@ -953,11 +969,18 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ValueError("Données invalides.")
                 identifier = trading_service.watch(user["id"], data.get("identifier"), data.get("remove") is True)
                 return self.send_json(200, {"identifier": identifier})
-            if parsed.path == "/api/portfolio/trade":
+            if parsed.path in {"/api/portfolio/trade", "/api/portfolio/position/edit"}:
                 user = self.require_user()
                 if not user:
                     return
-                real_trade(user["id"], self.json_body())
+                data = self.json_body()
+                if not isinstance(data, dict):
+                    raise ValueError("Données invalides.")
+                if parsed.path.endswith("/edit"):
+                    data = {**data, "side": "edit", "price": data.get("pru")}
+                elif data.get("side") not in {"buy", "sell"}:
+                    raise ValueError("Indiquez un achat ou une vente.")
+                real_trade(user["id"], data)
                 return self.send_json(200, build_portfolio(user["id"], True))
             if parsed.path in {"/api/virtual/reset-graph", "/api/virtual/reset-simulation", "/api/virtual/position/edit", "/api/virtual/position/sell"}:
                 user = self.require_user()

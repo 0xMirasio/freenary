@@ -61,7 +61,36 @@
   <dialog id="groupDialog" class="group-dialog"><div class="dialog-shell"><header><div><p class="eyebrow" id="dialogEyebrow">DÉTAIL DES COMPTES</p><h2 id="dialogTitle">Vos enveloppes d’investissement</h2><p class="muted" id="dialogSubtitle">Cliquez sur un compte pour ouvrir son tableau de bord.</p></div><button id="closeDialog" class="dialog-close" aria-label="Fermer">×</button></header><div id="dialogGroups" class="dialog-groups"></div></div></dialog>
   <dialog id="importDialog" class="group-dialog import-dialog"><div class="dialog-shell"><header><div><p class="eyebrow">RÉSULTAT DE L’IMPORT</p><h2 id="importTitle">Portefeuille mis à jour</h2><p class="muted" id="importSummary"></p></div><button id="closeImportDialog" class="dialog-close" aria-label="Fermer">×</button></header><div id="importIssues" class="import-issues"></div></div></dialog>
   <dialog id="realSellDialog" class="group-dialog position-dialog"><div class="dialog-shell"><header><div><p class="eyebrow">VENTE DE LA POSITION</p><h2 id="realSellTitle">Vendre</h2><p id="realSellInfo" class="summary-explanation"></p></div><button id="closeRealSell" class="dialog-close" aria-label="Fermer">×</button></header><form id="realSellForm"><label>Quantité à vendre<select name="mode"><option value="all">Tout vendre</option><option value="partial">Vendre une partie</option></select></label><label id="realSellSharesField" hidden>Nombre d’actions<input name="shares" type="number" min="0.00000001" step="any" disabled></label><label>Devise de vente<select name="currency"><option value="EUR">Euro (EUR €)</option><option value="USD">Dollar américain (USD $)</option></select></label><label><span id="realSellPriceLabel">Prix de vente par action (€)</span><input name="price" type="number" min="0" step="any" required></label><div id="realSellFxFields" hidden><label>Taux de conversion · 1 USD = combien d’EUR ?<div class="quote-input"><input name="fxRate" type="number" min="0.00000001" step="any" disabled><button id="realSellFxButton" type="button" class="soft-button">Taux actuel</button></div></label></div><p id="realSellPreview" class="summary-explanation" aria-live="polite"></p><p id="realSellError" class="negative" role="alert"></p><div class="position-dialog-actions"><button id="cancelRealSell" type="button" class="soft-button">Annuler</button><button id="confirmRealSell" type="submit" class="primary-button">Confirmer la vente</button></div></form></div></dialog>
+  <dialog id="realEditDialog" class="group-dialog position-dialog" aria-labelledby="realEditTitle">
+    <div class="dialog-shell">
+      <header>
+        <div><h2 id="realEditTitle">Corriger une position</h2><p class="summary-explanation">Modifiez la quantité ou le PRU. Cette correction est enregistrée dans le journal et ne déplace pas de liquidités.</p></div>
+        <button id="closeRealEdit" type="button" class="dialog-close" aria-label="Fermer">×</button>
+      </header>
+      <form id="realEditForm">
+        <label>Devise du PRU
+          <select name="currency"><option value="EUR">Euro (EUR)</option><option value="USD">Dollar américain (USD)</option></select>
+        </label>
+        <div class="form-pair">
+          <label>Nombre d’actions<input name="shares" type="number" min="0.00000001" max="1000000000" step="any" required></label>
+          <label><span id="realEditPriceLabel">PRU par action</span><input name="pru" type="number" min="0" max="1000000000" step="any" required></label>
+        </div>
+        <div id="realEditFxFields" hidden>
+          <label>Taux d’acquisition · 1 USD = combien d’EUR ?
+            <div class="quote-input"><input name="fxRate" type="number" min="0.00000001" max="1000000" step="any" disabled>
+              <button id="realEditFxButton" type="button" class="soft-button">Taux actuel</button>
+            </div>
+          </label>
+        </div>
+        <p id="realEditError" class="negative" role="alert"></p>
+        <div class="position-dialog-actions">
+          <button id="cancelRealEdit" type="button" class="soft-button">Annuler</button>
+          <button type="submit" class="primary-button">Enregistrer la correction</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
   <div id="toast" class="toast" role="status"></div>
-  <script type="module" src="/app.js?v=20261202-operation-history-v1"></script>
+  <script type="module" src="/app.js?v=20261202-real-edit"></script>
 </body>
 </html>
