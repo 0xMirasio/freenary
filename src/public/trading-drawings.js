@@ -193,9 +193,17 @@ export function mountResistance({chart, series, host, button, status, removeButt
   host.addEventListener('keydown', event => {
     if (event.key === 'Escape' && active) setActive(false);
   });
-  removeButton.addEventListener('click', () => {
-    if (selected == null || !window.confirm('Supprimer définitivement cette zone du graphique ?')) return;
+  const removeSelected = () => {
+    if (selected == null || mutation) return;
     save({id:selected,remove:true},'Zone supprimée.');
+  };
+  removeButton.addEventListener('click', removeSelected);
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Delete' || selected == null || event.defaultPrevented) return;
+    const target = event.target;
+    if (target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+    event.preventDefault();
+    removeSelected();
   });
   return {load, setActive, get active() { return active; }};
 }

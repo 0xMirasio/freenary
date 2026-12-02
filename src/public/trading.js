@@ -3,7 +3,7 @@ import {
 } from './vendor/lightweight-charts-5.2.0.mjs';
 import { calculateTrend, trendLines } from './trading-indicators.js?v=20261202-archive';
 import { mountWatchlist } from './trading-watchlist.js?v=20261202-workspace';
-import { mountResistance } from './trading-drawings.js?v=20261202-workspace';
+import { mountResistance } from './trading-drawings.js?v=20261202-delete';
 
 const $ = selector => document.querySelector(selector);
 const chartHost = $('#marketCanvas');

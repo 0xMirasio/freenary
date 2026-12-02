@@ -223,8 +223,10 @@
 .watch-table th:first-child { width: auto; min-width: 0; }
 .watch-table th, .watch-table td { padding-inline: 3px; }
 .watch-table .watch-pm { font-variant-numeric: tabular-nums; }
-.watch-table tbody tr.watch-strong-gain > td { background: #188a5b2b; }
-.watch-table tbody tr.watch-strong-loss > td { background: #ca46522e; }
+.watch-table tbody tr.watch-strong-gain > td { background: #12a05fa6; }
+.watch-table tbody tr.watch-strong-loss > td { background: #e03a49a6; }
+.watch-table tbody tr.watch-strong-gain > td, .watch-table tbody tr.watch-strong-loss > td { color: #fff; }
+.watch-table .watch-strong-gain *, .watch-table .watch-strong-loss * { color: inherit; }
 .watch-table .watch-strong-gain .market-up, .watch-table .watch-strong-loss .market-down { font-weight: 750; }
 .watch-table tbody tr.market-selected > td:first-child { box-shadow: inset 3px 0 #297557; }
 .watch-instrument strong, .watch-instrument small { max-width: clamp(42px, 6vw, 105px); }
