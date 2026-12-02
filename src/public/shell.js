@@ -37,7 +37,7 @@ async function api(path, body) {
   return result;
 }
 
-const currentTheme = document.documentElement.getAttribute('data-theme') || 'sauge';
+let currentTheme = document.documentElement.getAttribute('data-theme') || 'sauge';
 let currentUser = null;
 const popovers = [];
 function closePopovers(except) {
@@ -63,7 +63,11 @@ async function saveSettings(patch) {
   try {
     for (const [key, value] of Object.entries(patch)) localStorage.setItem('freenary.' + key, value);
   } catch { /* storage unavailable */ }
-  if (patch.theme) document.documentElement.setAttribute('data-theme', patch.theme);
+  if (patch.theme) {
+    currentTheme = patch.theme;
+    document.documentElement.setAttribute('data-theme', patch.theme);
+    document.querySelectorAll('.theme-option').forEach(option => option.setAttribute('aria-pressed', String(option.dataset.theme === patch.theme)));
+  }
   try { await api('/api/account/settings', patch); } catch { /* not signed in */ }
   if (patch.lang || !window.__themeLive) location.reload();
   else window.dispatchEvent(new CustomEvent('themechange', { detail: patch.theme }));
@@ -73,7 +77,7 @@ function themeMenu() {
   const grid = el('div', { class: 'theme-grid' });
   for (const theme of THEMES) {
     const name = lang === 'en' ? THEME_NAMES_EN[theme.name] || theme.name : theme.name;
-    grid.append(el('button', { type: 'button', class: 'theme-option', 'aria-pressed': String(theme.id === currentTheme),
+    grid.append(el('button', { type: 'button', class: 'theme-option', 'data-theme': theme.id, 'aria-pressed': String(theme.id === currentTheme),
       onclick: () => saveSettings({ theme: theme.id }) },
       el('span', { class: 'theme-swatch' }, ...theme.colors.map(color => el('i', { style: `background:${color}` }))), name));
   }
