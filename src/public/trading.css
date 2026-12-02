@@ -75,8 +75,8 @@
   padding: 3px;
   background: white;
 }
-.market-controls { flex-wrapwrap; padding: 4px 10px; border-block: 1px solid var(--line); }
-.market-buttons { display: flex; align-items: center; flex-wrapwrap; gap: 3px; }
+.market-controls { flex-wrap:wrap; padding: 4px 10px; border-block: 1px solid var(--line); }
+.market-buttons { display: flex; align-items: center; flex-wrap:wrap; gap: 3px; }
 .market-buttons button, .market-watch-heading button, .watch-remove {
   border: 0;
   border-radius: 6px;
@@ -138,7 +138,7 @@
 #watchForm .primary-button { padding: 6px 8px; min-width: initial; }
 #watchStatus { padding: 0 8px; color: var(--ink2); font-size: 11px; }
 .watch-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
-.watch-table { width: 100%; min-width: 0; table-layout: auto; border-collapsecollapse; }
+.watch-table { width: 100%; min-width: 0; table-layout: auto; border-collapse:collapse; }
 .watch-table th, .watch-table td { border-bottom: 1px solid var(--line); padding: 5px; font-size: 12px; white-space: nowrap; }
 .watch-table thead th { position: sticky; top: 0; z-index: 1; background: var(--s1); color: var(--ink2); font-size: 10px; letter-spacing: 0; }
 .watch-table th:first-child { width: 44%; min-width: 105px; text-align: left; }
@@ -191,7 +191,7 @@
   .market-controls { gap: 2px; padding-inline: 4px; }
   .market-buttons button { padding-inline: 5px; }
   .market-quote strong { font-size: 16px; }
-  .market-footer { flex-wrapwrap; }
+  .market-footer { flex-wrap:wrap; }
   .watch-table th:first-child { min-width: 91px; }
   .watch-instrument strong, .watch-instrument small { max-width: min(94px, 20vw); }
 }
@@ -201,7 +201,7 @@
 
 .market-trend-legend:not([hidden]) {
   display: flex;
-  flex-wrapwrap;
+  flex-wrap:wrap;
   gap: 2px 9px;
   width: fit-content;
   max-width: 100%;
@@ -241,7 +241,7 @@
 .watch-folder-menu summary { list-style: none; padding: 1px 5px; }
 .watch-folder-menu summary::-webkit-details-marker { display: none; }
 .watch-folder-menu[open] { flex: 0 1 auto; }
-.watch-folder-menu div { display: flex; flex-wrapwrap; gap: 3px; }
+.watch-folder-menu div { display: flex; flex-wrap:wrap; gap: 3px; }
 .watch-folder-menu button {
   padding: 3px 5px; border: 1px solid var(--line2); border-radius: 4px; background: var(--paper); font-size: 11px;
 }
