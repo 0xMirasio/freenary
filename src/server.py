@@ -817,11 +817,15 @@ def trading_market(symbol, interval, updated_at):
     if interval == "1h":
         window = "5d" if updated_at and time.time()-updated_at < 4*86400 else "60d"
         return chart(symbol, window, "1h", "", extended=True)
+    now = int(time.time())
+    hourly_archive = interval == "1h-archive"
+    start = now - 729*86400 if hourly_archive else 0
+    granularity = "1h" if hourly_archive else "1d"
     url = "https://query1.finance.yahoo.com/v8/finance/chart/" + quote(symbol, safe="")
-    url += f"?period1=0&period2={int(time.time())}&interval=1d&includePrePost=false"
+    url += f"?period1={start}&period2={now}&interval={granularity}&includePrePost={str(hourly_archive).lower()}"
     result = ((fetch_json(url).get("chart") or {}).get("result") or [None])[0]
     if not result:
-        raise ValueError("Historique journalier indisponible.")
+        raise ValueError("Historique de cotation indisponible.")
     return result
 
 
@@ -964,7 +968,9 @@ class Handler(SimpleHTTPRequestHandler):
                 query = parse_qs(parsed.query)
                 return self.send_json(200, trading_service.history(user["id"],
                                      query.get("identifier", [""])[0], query.get("period", ["1h"])[0],
-                                     query.get("extended", ["1"])[0] != "0"))
+                                     query.get("extended", ["1"])[0] != "0",
+                                     query.get("archive", ["0"])[0] == "1",
+                                     query.get("trend", ["0"])[0] == "1"))
             except ValueError as error:
                 return self.send_json(400, {"error": str(error)})
             except Exception:

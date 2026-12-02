@@ -1,11 +1,13 @@
 import {
-  CandlestickSeries, ColorType, CrosshairMode, TickMarkType, createChart
+  CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, TickMarkType, createChart
 } from './vendor/lightweight-charts-5.2.0.mjs';
+import { calculateTrend, trendLines } from './trading-indicators.js?v=20261202-archive';
 
 const $ = selector => document.querySelector(selector);
 const chartHost = $('#marketCanvas');
 const decimal = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 });
 const signed = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4, signDisplay: 'exceptZero' });
+const volumeFormat = new Intl.NumberFormat('fr-FR', { notation: 'compact', maximumFractionDigits: 2 });
 const percent = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2, signDisplay: 'exceptZero' });
 const palette = {
   up: '#16886d', down: '#d34c5b', pre: '#8763bd', post: '#b4782c'
@@ -20,6 +22,16 @@ let listRequest = 0;
 let measureActive = false;
 let candles = [];
 let keyboardIndex = null;
+let candlesByTime = new Map();
+let volumeVisible = true;
+let archiveRequest = null;
+let archiveRetryAt = 0;
+let changingSeries = false;
+let trendVisible = false;
+let trendValues = null;
+let trendLoading = false;
+let trendRequest = 0;
+let candleIndexByTime = new Map();
 
 const chart = createChart(chartHost, {
   autoSize: true,
@@ -33,13 +45,14 @@ const chart = createChart(chartHost, {
     vertLine: { color: '#718a7d', labelBackgroundColor: '#3e5a4d' },
     horzLine: { color: '#718a7d', labelBackgroundColor: '#3e5a4d' }
   },
-  rightPriceScale: { borderColor: '#e1e9e1', minimumWidth: 65, scaleMargins: { top: 0.13, bottom: 0.09 } },
+  leftPriceScale: { visible: true, borderColor: '#e1e9e1', minimumWidth: 65, scaleMargins: { top: 0.13, bottom: 0.24 } },
+  rightPriceScale: { visible: false },
   timeScale: {
     borderColor: '#e1e9e1', timeVisible: true, secondsVisible: false,
     barSpacing: 10, minBarSpacing: 0.02, rightOffset: 3,
     lockVisibleTimeRangeOnResize: true, tickMarkFormatter: formatTick
   },
-  localization: { locale: 'fr-FR', timeFormatter: time => formatTime(time, true) },
+  localization: { locale: 'fr-FR', timeFormatter: time => formatTime(time, true, candlesByTime.get(time)?.resolution) },
   handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
   handleScale: {
     axisPressedMouseMove: { time: true, price: true },
@@ -49,9 +62,16 @@ const chart = createChart(chartHost, {
 });
 
 const series = chart.addSeries(CandlestickSeries, {
+  priceScaleId: 'left',
   upColor: palette.up, downColor: palette.down,
   borderVisible: false, wickUpColor: palette.up, wickDownColor: palette.down
 });
+
+const volumeSeries = chart.addSeries(HistogramSeries, {
+  priceScaleId: 'volume', priceFormat: { type: 'volume' },
+  priceLineVisible: false, lastValueVisible: false
+});
+volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.77, bottom: 0.02 } });
 
 const money = (value, currency) => Number.isFinite(value) ? `${decimal.format(value)} ${currency || ''}`.trim() : '—';
 const signedText = value => Number.isFinite(value) ? signed.format(value) : '—';
@@ -66,10 +86,10 @@ function exchangeDate(time, options) {
     return date.toLocaleString('fr-FR', { ...options, timeZone: 'UTC' });
   }
 }
-function formatTime(time, full = false) {
+function formatTime(time, full = false, resolution = data?.interval) {
   return exchangeDate(time, {
     dateStyle: full ? 'medium' : 'short',
-    ...(data?.interval === '1h' ? { timeStyle: 'short' } : {})
+    ...(resolution === '1h' ? { timeStyle: 'short' } : {})
   });
 }
 function formatTick(time, type) {
@@ -140,22 +160,25 @@ function renderWatchlist() {
     const price = el('td', Number.isFinite(item.price) ? decimal.format(item.price) : '—', 'watch-money');
     if (item.currency) price.append(el('small', item.currency));
     const actions = el('td');
-    if (item.sources.includes('Suivi')) {
-      const remove = el('button', '×', 'watch-remove');
-      remove.type = 'button';
-      remove.setAttribute('aria-label', `Retirer ${item.identifier} du suivi manuel`);
-      remove.addEventListener('click', async () => {
-        remove.disabled = true;
-        try {
-          await api('/api/trading/watchlist', { identifier: item.identifier, remove: true });
-          await loadWatchlist();
-        } catch (error) {
-          $('#watchStatus').textContent = error.message;
-          remove.disabled = false;
-        }
-      });
-      actions.append(remove);
-    }
+    const remove = el('button', null, 'watch-remove');
+    remove.type = 'button';
+    remove.setAttribute('aria-label', `Retirer ${item.identifier} de la liste de suivi`);
+    remove.title = 'Retirer de la liste de suivi';
+    remove.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>';
+    remove.addEventListener('click', async () => {
+      if (!window.confirm(`Retirer ${symbol} (${item.identifier}) de la liste de suivi ? Les positions du portefeuille seront conservées.`)) return;
+      remove.disabled = true;
+      $('#watchStatus').textContent = '';
+      try {
+        await api('/api/trading/watchlist', { identifier: item.identifier, remove: true });
+        await loadWatchlist();
+        $('#watchStatus').textContent = `${symbol} retiré. Tu peux le rajouter avec « + ».`;
+      } catch (error) {
+        $('#watchStatus').textContent = error.message;
+        remove.disabled = false;
+      }
+    });
+    actions.append(remove);
     row.append(first, price, el('td', signedText(item.change), direction(item.change)),
       el('td', percentText(item.changePercent), direction(item.changePercent)), actions);
     row.addEventListener('click', event => { if (!event.target.closest('button')) select(item.identifier); });
@@ -183,8 +206,7 @@ async function loadWatchlist(preferred) {
     chartRequest++;
     selected = '';
     data = undefined;
-    candles = [];
-    series.setData([]);
+    replaceCandles(undefined, false);
     ruler.clear();
     renderHeader();
     renderWatchlist();
@@ -192,42 +214,72 @@ async function loadWatchlist(preferred) {
   }
 }
 
+function historyQuery(identifier, useArchive = false) {
+  return new URLSearchParams({
+    identifier, period, extended: extended ? '1' : '0', archive: useArchive ? '1' : '0', trend: trendVisible ? '1' : '0'
+  });
+}
+
+function replaceCandles(result, preserveView, keepRightEdge = false) {
+  const scale = chart.timeScale();
+  const range = scale.getVisibleLogicalRange();
+  const previousFirst = candles[0]?.time;
+  const previousTail = candles.at(-1)?.time;
+  const wasAtTail = !range || range.to >= candles.length - 1;
+  data = result;
+  candles = (result?.bars || []).map(([time, open, high, low, close, volume, phase, resolution]) => ({
+    time, open, high, low, close, volume, phase, resolution: resolution || result.interval,
+    ...(phase ? { color: palette[phase], wickColor: palette[phase], borderColor: palette[phase] } : {})
+  }));
+  candlesByTime = new Map(candles.map(bar => [bar.time, bar]));
+  candleIndexByTime = new Map(candles.map((bar, index) => [bar.time, index]));
+  keyboardIndex = null;
+  changingSeries = true;
+  try {
+    scale.applyOptions({ timeVisible: result?.interval === '1h' });
+    series.setData(candles);
+    volumeSeries.setData(candles.map(bar => {
+      if (!Number.isFinite(bar.volume)) return { time: bar.time };
+      const color = palette[bar.phase || (bar.close >= bar.open ? 'up' : 'down')];
+      return { time: bar.time, value: bar.volume, color: color + '80' };
+    }));
+    updateTrend();
+    if (!preserveView) resetChart();
+    else if (range && candles.length) {
+      const leadingBars = candles.findIndex(bar => bar.time === previousFirst);
+      if (leadingBars > 0) scale.setVisibleLogicalRange({from: range.from + leadingBars, to: range.to + leadingBars});
+      else if (!wasAtTail || keepRightEdge) scale.setVisibleLogicalRange(range);
+      else if (previousTail !== candles.at(-1)?.time) scale.scrollToPosition(3, false);
+    }
+  } finally { changingSeries = false; }
+}
+
 async function select(identifier, preserveView = false) {
   const token = ++chartRequest;
   const item = instruments.find(instrument => instrument.identifier === identifier);
+  const previouslyArchived = preserveView && data?.archiveLoaded;
+  $('#marketArchiveStatus').textContent = '';
   selected = identifier;
+  archiveRequest = null;
+  archiveRetryAt = 0;
+  trendRequest++;
+  trendLoading = false;
   renderWatchlist();
   if (!preserveView) {
-    data = undefined;
-    candles = [];
-    keyboardIndex = null;
-    series.setData([]);
+    replaceCandles(undefined, false);
     ruler.clear();
     renderHeader();
   }
   $('#marketStatus').textContent = preserveView && candles.length ? '' : 'Chargement des cotations…';
   try {
-    const query = new URLSearchParams({ identifier, period, extended: extended ? '1' : '0' });
-    const result = await api('/api/trading/history?' + query);
+    const result = await api('/api/trading/history?' + historyQuery(identifier, previouslyArchived));
     if (token !== chartRequest) return;
-    data = result;
     if (result.interval === '1h' && result.symbol && item) {
       for (const key of ['symbol', 'name', 'price', 'currency', 'change', 'changePercent']) {
         if (result[key] != null) item[key] = result[key];
       }
     }
-    const logical = chart.timeScale().getVisibleLogicalRange();
-    const previousTail = candles.at(-1)?.time;
-    const wasAtTail = !logical || logical.to >= candles.length - 1;
-    candles = result.bars.map(([time, open, high, low, close, , phase]) => ({
-      time, open, high, low, close, phase,
-      ...(phase ? { color: palette[phase], wickColor: palette[phase], borderColor: palette[phase] } : {})
-    }));
-    chart.timeScale().applyOptions({ timeVisible: result.interval === '1h' });
-    series.setData(candles);
-    if (!preserveView) resetChart();
-    else if (!wasAtTail && logical) chart.timeScale().setVisibleLogicalRange(logical);
-    else if (previousTail !== candles.at(-1)?.time) chart.timeScale().scrollToPosition(3, false);
+    replaceCandles(result, preserveView);
     $('#marketStatus').textContent = candles.length ? '' : 'Historique indisponible pour cette période et cet instrument.';
     renderHeader();
     renderWatchlist();
@@ -239,11 +291,59 @@ async function select(identifier, preserveView = false) {
 function resetChart() {
   series.priceScale().applyOptions({ autoScale: true });
   if (!candles.length) return;
+  const scale = chart.timeScale();
+  const end = candles.length - 1;
+  let start = 0;
   if (data.interval === '1h') {
-    chart.timeScale().applyOptions({ barSpacing: 10, rightOffset: 3 });
-    chart.timeScale().scrollToPosition(3, false);
-  } else chart.timeScale().fitContent();
+    scale.applyOptions({ barSpacing: 10, rightOffset: 3 });
+    if (period === '1h') {
+      scale.scrollToPosition(3, false);
+      return;
+    }
+    const lastDate = exchangeDate(candles[end].time, { dateStyle: 'short' });
+    start = end;
+    while (start > 0 && exchangeDate(candles[start-1].time, { dateStyle: 'short' }) === lastDate) start--;
+    // Keep the 1D view readable even when the exchange has only opened a few bars.
+    start = Math.max(0, Math.min(start, end - 24));
+  } else if (period === '6m' || period === '1y') {
+    const date = new Date(candles[end].time * 1000);
+    date.setUTCMonth(date.getUTCMonth() - (period === '6m' ? 6 : 12));
+    start = Math.max(0, candles.findIndex(bar => bar.time * 1000 >= date.getTime()));
+  } else if (period === 'all') {
+    scale.fitContent();
+    return;
+  } else start = Math.max(0, end - 65);
+  scale.setVisibleLogicalRange({ from: start - 1, to: end + 3 });
 }
+
+async function loadArchive(range) {
+  if (changingSeries || !range || !candles.length || data?.interval !== '1h' || data.archiveLoaded ||
+      archiveRequest || Date.now() < archiveRetryAt) return;
+  const width = range.to - range.from;
+  if (range.from > Math.max(18, width * 0.3) && width < candles.length * 0.72) return;
+  const token = chartRequest;
+  const identifier = selected;
+  const pending = Symbol();
+  archiveRequest = pending;
+  $('#marketArchiveStatus').textContent = 'Chargement de l’historique antérieur…';
+  try {
+    const result = await api('/api/trading/history?' + historyQuery(identifier, true));
+    if (token !== chartRequest) return;
+    if (!result.archiveLoaded) throw new Error('Historique antérieur momentanément indisponible.');
+    replaceCandles(result, true, true);
+    renderHeader();
+    $('#marketArchiveStatus').textContent = '';
+  } catch (error) {
+    if (token === chartRequest) {
+      archiveRetryAt = Date.now() + 30_000;
+      $('#marketArchiveStatus').textContent = error.message;
+    }
+  } finally {
+    if (archiveRequest === pending) archiveRequest = null;
+  }
+}
+chart.timeScale().subscribeVisibleLogicalRangeChange(loadArchive);
+
 function renderHeader() {
   const item = instruments.find(instrument => instrument.identifier === selected);
   const title = data?.name || item?.name || selected || 'Sélectionnez un instrument';
@@ -266,6 +366,7 @@ function renderHeader() {
   if (candles.length) {
     notes.push(data.interval === '1h' ? 'Bougies horaires' : 'Bougies journalières');
     if (data.stale) notes.push('Historique en cache');
+    if (data.dailyPrefix) notes.push('Les bougies les plus anciennes sont journalières');
     if (data.hasExtended && extended) notes.push('Pré : violet · Post : ocre');
     if (data.asOf) notes.push(`Dernier cours régulier ${formatTime(data.asOf)}`);
   }
@@ -276,8 +377,111 @@ function renderReadout(bar) {
   const node = $('#marketReadout');
   if (!bar) { node.textContent = ''; return; }
   const phase = bar.phase === 'pre' ? ' · Prémarché' : bar.phase === 'post' ? ' · Postmarché' : '';
-  node.textContent = `${formatTime(bar.time, true)}${phase} · O ${decimal.format(bar.open)} · H ${decimal.format(bar.high)} · B ${decimal.format(bar.low)} · C ${decimal.format(bar.close)}`;
+  const printedVolume = Number.isFinite(bar.volume) ? volumeFormat.format(bar.volume) : '—';
+  node.textContent = `${formatTime(bar.time, true, bar.resolution)}${phase} · O ${decimal.format(bar.open)} · H ${decimal.format(bar.high)} · B ${decimal.format(bar.low)} · C ${decimal.format(bar.close)}${volumeVisible ? ' · Vol. ' + printedVolume : ''}`;
 }
+
+const overlays = new Map(trendLines.map(line => [line.key, chart.addSeries(LineSeries, {
+  priceScaleId: 'left', color: line.color, lineWidth: line.kind === 'h4' ? 2 : 1,
+  crosshairMarkerVisible: false, lastValueVisible: false, priceLineVisible: false,
+  visible: false, autoscaleInfoProvider: () => null
+})]));
+
+function updateTrend() {
+  const available = Boolean(trendVisible && candles.length);
+  trendValues = available ? calculateTrend(
+    candles, data?.trendHours, time => exchangeDate(time, {dateStyle:'short'}), data?.asOf
+  ) : null;
+  for (const [key, overlay] of overlays) {
+    overlay.applyOptions({ visible: available });
+    overlay.setData(available ? candles.map((bar, index) => trendValues[key][index] == null
+      ? {time:bar.time} : {time:bar.time, value:trendValues[key][index]}) : []);
+  }
+  clouds.requestUpdate?.();
+  renderTrendLegend(candles.length - 1);
+}
+
+function renderTrendLegend(index) {
+  const legend = $('#marketTrendLegend');
+  legend.hidden = !trendVisible || index < 0 || !trendValues;
+  if (legend.hidden) return;
+  const labels = trendLines.map(line => {
+    const value = trendValues[line.key][index];
+    const label = el('span', `${line.label} ${Number.isFinite(value) ? decimal.format(value) : '—'}`);
+    label.style.color = line.color;
+    return label;
+  });
+  if (trendLoading) labels.push(el('span', 'Historique H4 en cours…'));
+  legend.replaceChildren(...labels);
+}
+
+async function loadTrendData() {
+  if (!selected || !data?.bars?.length || data.trendHours) return;
+  const token = ++trendRequest;
+  const chartToken = chartRequest;
+  trendLoading = true;
+  renderTrendLegend(candles.length - 1);
+  try {
+    const result = await api('/api/trading/history?' + historyQuery(selected, Boolean(data.archiveLoaded)));
+    if (token !== trendRequest || chartToken !== chartRequest || !trendVisible) return;
+    data.trendHours = result.trendHours;
+  } catch {
+    // The local moving averages remain usable when the underlying H4 data is unavailable.
+  } finally {
+    if (token === trendRequest && chartToken === chartRequest) {
+      trendLoading = false;
+      updateTrend();
+    }
+  }
+}
+
+class TrendClouds {
+  constructor() {
+    this.view = { zOrder: () => 'bottom', renderer: () => this };
+  }
+  attached(params) { this.requestUpdate = params.requestUpdate; }
+  paneViews() { return [this.view]; }
+
+  draw(target) {
+    if (!trendValues || !trendVisible) return;
+    const timeScale = chart.timeScale();
+    const range = timeScale.getVisibleLogicalRange();
+    if (!range) return;
+    const from = Math.max(0, Math.floor(range.from) - 1);
+    const to = Math.min(candles.length - 1, Math.ceil(range.to) + 1);
+    target.useMediaCoordinateSpace(({context:ctx, mediaSize}) => {
+      const stride = Math.max(1, Math.floor((to - from) / (mediaSize.width || 1)));
+      const x = index => timeScale.timeToCoordinate(candles[index].time);
+      const y = value => value == null ? null : series.priceToCoordinate(value);
+      const fill = (fromIndex, toIndex, a, b, color) => {
+        const points = [x(fromIndex), x(toIndex), y(a[fromIndex]), y(a[toIndex]), y(b[toIndex]), y(b[fromIndex])];
+        if (points.some(value => value == null)) return;
+        const [x1, x2, y1, y2, y3, y4] = points;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.lineTo(x2, y3);
+        ctx.lineTo(x1, y4);
+        ctx.closePath();
+        ctx.fill();
+      };
+      for (let i = from; i < to; i += stride) {
+        const j = Math.min(to, i + stride);
+        if (candles[i].resolution !== candles[j].resolution) continue;
+        const {ema13, ema25, ema32, ema200, sma200} = trendValues;
+        const bull = ema13[j] >= ema25[j] && ema25[j] >= ema32[j];
+        const bear = ema13[j] <= ema25[j] && ema25[j] <= ema32[j];
+        const shade = bull ? '#16886d28' : bear ? '#d34c5b28' : '#718a7d18';
+        fill(i, j, ema13, ema25, shade);
+        fill(i, j, ema25, ema32, shade);
+        fill(i, j, ema200, sma200, ema200[j] >= sma200[j] ? '#8e54bf22' : '#bc4e7a25');
+      }
+    });
+  }
+}
+const clouds = new TrendClouds();
+series.attachPrimitive(clouds);
 
 class Ruler {
   constructor() {
@@ -371,13 +575,14 @@ function mousePoint(event) {
   return Number.isFinite(price) ? { time: event.time, price } : null;
 }
 chart.subscribeCrosshairMove(event => {
-  renderReadout(event.seriesData.get(series) || candles.at(-1));
+  renderReadout(candlesByTime.get(event.time) || candles.at(-1));
+  if (trendVisible) renderTrendLegend(candleIndexByTime.get(event.time) ?? candles.length - 1);
   if (measureActive) ruler.hover(mousePoint(event));
 });
 let measureGesture = null;
 function chartPointer(event) {
   const box = chartHost.getBoundingClientRect();
-  const x = event.clientX - box.left, y = event.clientY - box.top;
+  const x = event.clientX - box.left - chart.priceScale("left").width(), y = event.clientY - box.top;
   if (x < 0 || y < 0 || x >= chart.timeScale().width() || y >= box.height - chart.timeScale().height()) return null;
   const time = chart.timeScale().coordinateToTime(x);
   const price = series.coordinateToPrice(y);
@@ -435,6 +640,23 @@ $('#marketPeriods').addEventListener('click', event => {
   period = button.dataset.period;
   for (const option of $('#marketPeriods').querySelectorAll('button')) option.setAttribute('aria-pressed', String(option === button));
   if (selected) select(selected);
+});
+$('#marketVolume').addEventListener('click', event => {
+  volumeVisible = !volumeVisible;
+  event.currentTarget.setAttribute('aria-pressed', String(volumeVisible));
+  volumeSeries.applyOptions({ visible: volumeVisible });
+  series.priceScale().applyOptions({ scaleMargins: { top: 0.13, bottom: volumeVisible ? 0.24 : 0.09 } });
+  renderReadout(candles.at(-1));
+});
+$('#marketTrend').addEventListener('click', event => {
+  trendVisible = !trendVisible;
+  event.currentTarget.setAttribute('aria-pressed', String(trendVisible));
+  if (!trendVisible) {
+    trendRequest++;
+    trendLoading = false;
+  }
+  updateTrend();
+  if (trendVisible) loadTrendData();
 });
 $('#marketExtended').addEventListener('click', event => {
   extended = !extended;

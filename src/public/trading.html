@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TradingView — Freenary</title>
   <link rel="stylesheet" href="/styles.css?v=20261202-trading">
-  <link rel="stylesheet" href="/trading.css?v=20261202-chart">
+  <link rel="stylesheet" href="/trading.css?v=20261202-archive">
 </head>
 <body class="trading-page">
   <header class="topbar">
@@ -36,6 +36,8 @@
           </div>
           <div class="market-buttons">
             <button type="button" id="marketExtended" aria-pressed="true" hidden>Pré / post</button>
+            <button type="button" id="marketVolume" aria-pressed="true">Volume</button>
+            <button type="button" id="marketTrend" aria-pressed="false" title="Adaptation de Jell Trend, d’après sa description publique">Jell Trend</button>
             <button type="button" id="marketMeasure" aria-pressed="false">↔ Mesurer</button>
             <label id="marketSideLabel" hidden><span class="market-visually-hidden">Sens de la position</span>
               <select id="marketSide"><option value="long">Long</option><option value="short">Short</option></select>
@@ -46,12 +48,13 @@
           <div id="marketCanvas" tabindex="0" role="group" aria-label="Graphique du cours. Faites glisser les échelles de temps et de prix pour les ajuster."></div>
           <div class="market-overlay">
             <div id="marketReadout" class="market-readout" aria-label="Données de la bougie"></div>
+            <div id="marketTrendLegend" class="market-trend-legend" aria-label="Moyennes Jell Trend" hidden></div>
             <div id="marketMeasureResult" class="market-measure" role="status" hidden></div>
           </div>
           <p id="marketStatus" role="status">Chargement…</p>
         </div>
         <footer class="market-footer">
-          <span id="marketResolution"></span>
+          <div><span id="marketResolution"></span> <span id="marketArchiveStatus" role="status"></span></div>
           <a href="https://www.tradingview.com/" target="_blank" rel="noopener">Lightweight Charts™ © TradingView, Inc.</a>
         </footer>
       </section>
@@ -75,6 +78,6 @@
       </aside>
     </div>
   </main>
-  <script type="module" src="/trading.js?v=20261202-chart"></script>
+  <script type="module" src="/trading.js?v=20261202-archive"></script>
 </body>
 </html>

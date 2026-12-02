@@ -85,7 +85,7 @@
 .market-plot > p:empty, #watchStatus:empty { display: none; }
 .market-overlay {
   position: absolute;
-  inset: 7px 80px auto 9px;
+  inset: 7px 9px auto 72px;
   pointer-events: none;
   z-index: 1;
 }
@@ -146,7 +146,9 @@
 }
 .watch-instrument small, .watch-money small { font-size: 9px; color: #59695e; }
 .watch-money small { display: block; }
-.watch-remove { padding: 1px 3px; color: #65756a; }
+.watch-remove { display: grid; place-items: center; padding: 4px; color: #65756a; }
+.watch-remove:hover { color: #bd3445; background: #faedf0; }
+.watch-remove svg { display: block; width: 14px; height: 14px; }
 .market-up { color: #107955; }
 .market-down { color: #bd3445; }
 .market-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -168,3 +170,18 @@
 .watch-table tbody tr.market-selected { background: #eaf3ed; }
 .watch-table tbody tr { cursor: pointer; }
 #marketCanvas.market-measuring { cursor: crosshair; }
+
+.market-trend-legend:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 9px;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 3px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: #ffffffeb;
+  font-size: 10px;
+}
+.market-trend-legend span { white-space: nowrap; font-variant-numeric: tabular-nums; }
+#marketArchiveStatus:not(:empty) { font-weight: 600; }

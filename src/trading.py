@@ -18,6 +18,11 @@ CREATE TABLE IF NOT EXISTS trading_watchlist (
     identifier TEXT NOT NULL,
     PRIMARY KEY (user_id, identifier)
 );
+CREATE TABLE IF NOT EXISTS trading_hidden (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    identifier TEXT NOT NULL,
+    PRIMARY KEY (user_id, identifier)
+);
 CREATE TABLE IF NOT EXISTS trading_history (
     identifier TEXT NOT NULL,
     interval TEXT NOT NULL,
@@ -29,8 +34,7 @@ CREATE TABLE IF NOT EXISTS trading_history (
 );
 """
 HOUR = 3600
-PERIODS = {"1h": ("1h", None), "1d": ("1h", None), "6m": ("1d", 183),
-           "1y": ("1d", 365), "all": ("1d", None)}
+PERIODS = {"1h": "1h", "1d": "1h", "6m": "1d", "1y": "1d", "all": "1d"}
 
 
 def extended_sessions(meta):
@@ -113,7 +117,7 @@ class TradingService:
         self.locks = [threading.Lock() for _ in range(64)]
         self.provider_slots = threading.BoundedSemaphore(4)
 
-    def instruments(self, user_id):
+    def instruments(self, user_id, include_hidden=False):
         instruments = {}
 
         def add(identifier, source, name=None):
@@ -142,6 +146,9 @@ class TradingService:
                 add(row["identifier"], "Virtuel", row["name"])
             for row in db.execute("SELECT identifier FROM trading_watchlist WHERE user_id=?", (user_id,)):
                 add(row["identifier"], "Suivi")
+            if not include_hidden:
+                for row in db.execute("SELECT identifier FROM trading_hidden WHERE user_id=?", (user_id,)):
+                    instruments.pop(row["identifier"], None)
             if instruments:
                 for offset in range(0, len(instruments), 500):
                     ids = list(instruments)[offset:offset+500]
@@ -158,14 +165,21 @@ class TradingService:
 
     def watch(self, user_id, identifier, remove=False):
         identifier = identifier_value(identifier)
+        if identifier == "LIQUIDITY_EURO":
+            raise ValueError("Les liquidités ne sont pas un instrument coté.")
+        item = next((entry for entry in self.instruments(user_id, include_hidden=True) if entry["identifier"] == identifier), None)
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             if remove:
+                if item and any(source in item["sources"] for source in ("Réel", "Virtuel")):
+                    db.execute("INSERT OR IGNORE INTO trading_hidden VALUES (?,?)", (user_id, identifier))
                 db.execute("DELETE FROM trading_watchlist WHERE user_id=? AND identifier=?", (user_id, identifier))
             else:
-                if db.execute("SELECT COUNT(*) FROM trading_watchlist WHERE user_id=?", (user_id,)).fetchone()[0] >= 100:
-                    raise ValueError("Limite de 100 instruments ajoutés à la liste.")
-                db.execute("INSERT OR IGNORE INTO trading_watchlist VALUES (?,?)", (user_id, identifier))
+                db.execute("DELETE FROM trading_hidden WHERE user_id=? AND identifier=?", (user_id, identifier))
+                if not item:
+                    if db.execute("SELECT COUNT(*) FROM trading_watchlist WHERE user_id=?", (user_id,)).fetchone()[0] >= 100:
+                        raise ValueError("Limite de 100 instruments ajoutés à la liste.")
+                    db.execute("INSERT OR IGNORE INTO trading_watchlist VALUES (?,?)", (user_id, identifier))
         return identifier
 
     def snapshot(self, identifier, interval, refresh_after):
@@ -186,13 +200,14 @@ class TradingService:
                 with self.provider_slots:
                     symbol = self.resolve(identifier)
                     market = self.fetch_market(symbol, interval, row["updated_at"] if row else None)
-                    bars, meta = extract_bars(market, interval)
-                if row and row["bars"] and interval == "1h":
+                    bars, meta = extract_bars(market, "1h" if interval == "1h-archive" else interval)
+                if row and row["bars"] and interval in {"1h", "1h-archive"}:
                     before = previous_meta
                     if (before["symbol"], before["currency"]) == (meta["symbol"], meta["currency"]):
                         combined = {bar[0]: bar for bar in json.loads(row["bars"])}
                         combined.update((bar[0], bar) for bar in bars)
-                        bars = sorted(combined.values(), key=lambda bar: bar[0])
+                        oldest = now - 10*366*24*HOUR
+                        bars = sorted((bar for bar in combined.values() if bar[0] >= oldest), key=lambda bar: bar[0])
                 if interval == "1h":
                     meta.update(session_change(bars, meta))
                     logo_checked = previous_meta.get("logoChecked", 0)
@@ -210,36 +225,66 @@ class TradingService:
                 logging.info("Cotation %s (%s) : %s", identifier, interval, error)
             return db.execute("SELECT * FROM trading_history WHERE identifier=? AND interval=?", (identifier, interval)).fetchone()
 
-    def history(self, user_id, identifier, period, include_extended=True):
+    def history(self, user_id, identifier, period, include_extended=True, archive=False, trend=False):
         identifier = identifier_value(identifier)
         if period not in PERIODS:
             raise ValueError("Période inconnue.")
         item = next((item for item in self.instruments(user_id) if item["identifier"] == identifier), None)
         if not item:
             raise ValueError("Cet instrument ne figure pas dans votre liste.")
-        interval, days = PERIODS[period]
+        interval = PERIODS[period]
         row = self.snapshot(identifier, interval, HOUR if interval == "1h" else 24*HOUR)
+        if not row["bars"] and interval == "1h":
+            interval = "1d"
+            row = self.snapshot(identifier, interval, 24*HOUR)
         if not row["bars"]:
             return {"identifier": identifier, "bars": [], "interval": interval}
         bars = json.loads(row["bars"])
         meta = json.loads(row["metadata"])
-        has_extended = interval == "1h" and any(bar[6] for bar in bars)
-        if not include_extended and has_extended:
-            bars = [bar for bar in bars if not bar[6]]
-        if not bars:
-            return {**meta, "identifier": identifier, "bars": [], "interval": interval, "hasExtended": has_extended}
-        latest = bars[-1][0]
-        if period == "1d":
+        daily_prefix = []
+        archive_loaded = False
+        hourly_archive = None
+        if archive and interval == "1h":
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                hourly = pool.submit(self.snapshot, identifier, "1h-archive", 7*24*HOUR)
+                daily = pool.submit(self.snapshot, identifier, "1d", 24*HOUR)
+                hourly_archive, daily = hourly.result(), daily.result()
+            combined = {bar[0]: bar for bar in self.compatible_bars(hourly_archive, meta)}
+            combined.update((bar[0], bar) for bar in bars)
+            bars = sorted(combined.values(), key=lambda bar: bar[0])
             zone = exchange_zone(meta)
-            session = datetime.fromtimestamp(latest, zone).date()
-            bars = [bar for bar in bars[-48:] if datetime.fromtimestamp(bar[0], zone).date() == session]
-        elif days:
-            bars = [bar for bar in bars if bar[0] >= latest-days*86400]
-        return {**item, **meta, "name": item["name"] or meta["name"], "bars": bars, "interval": interval, "updatedAt": row["updated_at"],
-                "hasExtended": has_extended,
+            first_day = datetime.fromtimestamp(bars[0][0], zone).date()
+            daily_prefix = [bar for bar in self.compatible_bars(daily, meta)
+                            if datetime.fromtimestamp(bar[0], zone).date() < first_day]
+            archive_loaded = bool(hourly_archive["bars"] or daily["bars"])
+        has_extended = interval == "1h" and any(bar[6] for bar in bars)
+        if interval == "1h" and not include_extended:
+            bars = [bar for bar in bars if not bar[6]]
+        if daily_prefix:
+            bars = [bar + ["1d"] for bar in daily_prefix] + bars
+        trend_hours = None
+        if trend:
+            recent = row if interval == "1h" else self.snapshot(identifier, "1h", HOUR)
+            archived = hourly_archive or self.snapshot(identifier, "1h-archive", 7*24*HOUR)
+            hours = {bar[0]: bar[4] for bar in self.compatible_bars(archived, meta) if not bar[6]}
+            hours.update((bar[0], bar[4]) for bar in self.compatible_bars(recent, meta) if not bar[6])
+            trend_hours = sorted(hours.items())
+        return {**item, **meta, "name": item["name"] or meta["name"], "bars": bars, "interval": interval,
+                "trendHours": trend_hours,
+                "updatedAt": row["updated_at"], "hasExtended": has_extended,
+                "archiveLoaded": archive_loaded, "dailyPrefix": bool(daily_prefix),
                 "change": item.get("change") if interval == "1d" else meta.get("change"),
                 "changePercent": item.get("changePercent") if interval == "1d" else meta.get("changePercent"),
                 "stale": row["attempted_at"] > row["updated_at"]}
+
+    @staticmethod
+    def compatible_bars(row, metadata):
+        if not row["bars"]:
+            return []
+        cached = json.loads(row["metadata"])
+        if (cached["symbol"], cached["currency"]) != (metadata["symbol"], metadata["currency"]):
+            return []
+        return json.loads(row["bars"])
 
     def run(self):
         def refresh():
