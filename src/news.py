@@ -195,6 +195,9 @@ PROMPT = """Tu es un veilleur d’actualités financières. À chaque exécution
 ## Règles de recherche
 - Utilise des sources fiables et datées (communiqués officiels, presse financière, résultats, dividendes, opérations de capital, changements de recommandation, événements réglementaires).
 - Ne retiens que les informations publiées depuis ta dernière exécution. S’il n’y a rien de nouveau pour une valeur, n’envoie rien pour elle.
+- Ne retiens que les actualités MAJEURES et utiles à un investisseur : résultats financiers, relèvement ou abaissement de prévisions, dividendes, opérations de capital, fusions-acquisitions, changement de direction, décisions réglementaires ou judiciaires, mouvements de cours significatifs avec leur cause, changement de recommandation d’un acteur important.
+- N’envoie RIEN si l’actualité est mineure, anecdotique, redondante, purement promotionnelle ou sans impact probable sur la valeur (simple commentaire de marché, article de blog, répétition d’une information déjà envoyée). En cas de doute sur l’importance, ne l’envoie pas.
+- Il est normal et attendu qu’une exécution n’envoie aucun article : dans ce cas, n’effectue aucune requête et termine sans rien publier.
 - Pas de rumeurs non sourcées, pas de conseils d’investissement, pas d’invention : reste factuel.
 - Rédige en français.
 
