@@ -19,6 +19,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
+from news import SCHEMA as NEWS_SCHEMA, NewsService
 from paper import PAPER_SCHEMA, PaperService, compare_series, identifier_value, positive_number, migrate_paper
 from trading import SCHEMA as TRADING_SCHEMA, TradingService
 from trading_workspace import SCHEMA as WORKSPACE_SCHEMA, TradingWorkspace
@@ -108,6 +109,7 @@ def init_state():
         db.executescript(PAPER_SCHEMA)
         db.executescript(TRADING_SCHEMA)
         db.executescript(WORKSPACE_SCHEMA)
+        db.executescript(NEWS_SCHEMA)
         migrate_paper(db)
         test_user = db.execute("SELECT id FROM users WHERE email='user'").fetchone()
         if not test_user:
@@ -841,6 +843,7 @@ trading_service = TradingService(
 
 
 trading_workspace = TradingWorkspace(db_connect, trading_service.instruments)
+news_service = NewsService(db_connect, trading_service.instruments)
 
 
 def paper_fx(currency):
@@ -960,8 +963,59 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json(401, {"error": "authentication_required"})
         return user
 
+    def base_url(self):
+        host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "localhost"
+        proto = self.headers.get("X-Forwarded-Proto") or "http"
+        return f"{'https' if proto == 'https' else 'http'}://{host.split(',')[0].strip()}"
+
+    def news_get(self, parsed):
+        user = self.require_user()
+        if not user:
+            return
+        query = parse_qs(parsed.query)
+        if parsed.path == "/api/news/config":
+            return self.send_json(200, news_service.config(user["id"]))
+        return self.send_json(200, news_service.articles(user["id"], query.get("page", ["1"])[0], query.get("identifier", [""])[0] or None))
+
+    def news_post(self, parsed):
+        if parsed.path == "/api/news/articles":
+            header = self.headers.get("Authorization", "")
+            auth = news_service.authenticate(header[7:].strip() if header[:7].lower() == "bearer " else "")
+            if not auth:
+                return self.send_json(401, {"error": "invalid_token"})
+            data = self.json_body()
+            if not isinstance(data, dict):
+                raise ValueError("Données invalides.")
+            return self.send_json(200, news_service.publish(auth, data))
+        user = self.require_user()
+        if not user:
+            return
+        data = self.json_body()
+        if not isinstance(data, dict):
+            raise ValueError("Données invalides.")
+        uid, action = user["id"], parsed.path.rsplit("/", 1)[-1]
+        if action == "tracked":
+            return self.send_json(200, {"tracked": news_service.set_tracked(uid, data.get("identifiers"))})
+        if action == "tokens":
+            return self.send_json(200, news_service.create_token(uid, data.get("name")))
+        if action == "prompt":
+            return self.send_json(200, {"prompt": news_service.prompt(uid, data.get("tokenId"), data.get("identifiers"),
+                                                                      str(data.get("interval", "60")), self.base_url())})
+        if action in {"delete-token", "delete-article"}:
+            target = data.get("id")
+            if not isinstance(target, int) or isinstance(target, bool):
+                raise ValueError("Identifiant invalide.")
+            (news_service.delete_token if action == "delete-token" else news_service.delete_article)(uid, target)
+            return self.send_json(200, {"ok": True})
+        return self.send_json(404, {"error": "not_found"})
+
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path in {"/api/news", "/api/news/config"}:
+            try:
+                return self.news_get(parsed)
+            except ValueError as error:
+                return self.send_json(400, {"error": str(error)})
         if parsed.path in {"/api/trading", "/api/trading/history", "/api/trading/drawings"}:
             user = self.require_user()
             if not user:
@@ -1043,6 +1097,8 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         parsed = urlparse(self.path)
         try:
+            if parsed.path.startswith("/api/news/"):
+                return self.news_post(parsed)
             if parsed.path in {"/api/trading/preferences", "/api/trading/organization", "/api/trading/drawings"}:
                 user = self.require_user()
                 if not user:

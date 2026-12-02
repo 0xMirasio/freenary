@@ -1,0 +1,101 @@
+import hashlib
+import json
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import server
+
+
+class NewsTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        for key, value in {'STATE': root/'state', 'DB_PATH': root/'state/db.sqlite', 'IMPORTS': root/'imports'}.items():
+            patcher = patch.object(server, key, value); patcher.start(); self.addCleanup(patcher.stop)
+        server.init_state()
+        with server.db_connect() as db:
+            for uid, name in ((2, 'alice'), (3, 'bob')):
+                db.execute("INSERT INTO users VALUES(?,?,?,X'00',X'00',1)", (uid, name, name + '@example.com'))
+                db.execute('INSERT INTO sessions VALUES(?,?,?)', (hashlib.sha256(name.encode()).hexdigest(), uid, int(time.time()) + 60))
+        self.news = server.news_service
+        self.http = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+        self.addCleanup(self.http.server_close); self.addCleanup(self.http.shutdown)
+        self.base = f'http://127.0.0.1:{self.http.server_port}'
+
+    def call(self, path, body=None, cookie=None, token=None):
+        headers = {'Content-Type': 'application/json'}
+        if cookie: headers['Cookie'] = 'freenary_session=' + cookie
+        if token: headers['Authorization'] = 'Bearer ' + token
+        request = Request(self.base + path, data=None if body is None else json.dumps(body).encode(), headers=headers)
+        try:
+            with urlopen(request) as response:
+                return response.status, json.load(response)
+        except HTTPError as error:
+            return error.code, json.load(error)
+
+    def test_requires_session_and_valid_token(self):
+        self.assertEqual(self.call('/api/news')[0], 401)
+        self.assertEqual(self.call('/api/news/config')[0], 401)
+        self.assertEqual(self.call('/api/news/tokens', {'name': 'x'})[0], 401)
+        article = {'isin': 'FR0000120271', 'title': 'T', 'content': 'C'}
+        self.assertEqual(self.call('/api/news/articles', article)[0], 401)
+        self.assertEqual(self.call('/api/news/articles', article, token='fnk_wrong')[0], 401)
+
+    def test_token_publish_dedup_pagination_and_isolation(self):
+        status, created = self.call('/api/news/tokens', {'name': 'Claude horaire'}, 'alice')
+        self.assertEqual(status, 200); token = created['token']
+        config = self.call('/api/news/config', cookie='alice')[1]
+        self.assertNotIn(token, json.dumps(config))
+        article = {'isin': 'fr0000120271', 'title': 'Résultats', 'content': '**Bon** trimestre\n\n- point'}
+        self.assertEqual(self.call('/api/news/articles', article, token=token), (200, {'created': 1, 'duplicates': 0}))
+        self.assertEqual(self.call('/api/news/articles', article, token=token)[1], {'created': 0, 'duplicates': 1})
+        batch = {'articles': [{'isin': 'US0378331005', 'title': f'N{i}', 'content': 'c'} for i in range(55)]}
+        self.assertEqual(self.call('/api/news/articles', batch, token=token)[0], 400)
+        for start in (0, 20, 40):
+            part = {'articles': [{'isin': 'US0378331005', 'title': f'N{i}', 'content': 'c'} for i in range(start, min(start + 20, 55))]}
+            self.assertEqual(self.call('/api/news/articles', part, token=token)[0], 200)
+        first = self.call('/api/news?page=1', cookie='alice')[1]
+        self.assertEqual((first['total'], first['pages'], len(first['articles'])), (56, 2, 50))
+        self.assertEqual(len(self.call('/api/news?page=2', cookie='alice')[1]['articles']), 6)
+        self.assertEqual(self.call('/api/news?page=99', cookie='alice')[1]['page'], 2)
+        only = self.call('/api/news?identifier=FR0000120271', cookie='alice')[1]
+        self.assertEqual(only['articles'][0]['source'], 'Claude horaire')
+        self.assertEqual(self.call('/api/news', cookie='bob')[1]['total'], 0)
+        self.assertEqual(self.call('/api/news/delete-article', {'id': only['articles'][0]['id']}, 'bob')[0], 400)
+        self.assertEqual(self.call('/api/news/delete-article', {'id': only['articles'][0]['id']}, 'alice')[0], 200)
+
+    def test_validation(self):
+        token = self.call('/api/news/tokens', {'name': 'k'}, 'alice')[1]['token']
+        for bad in ({'isin': 'bad isin', 'title': 't', 'content': 'c'}, {'isin': 'FR1', 'title': '', 'content': 'c'},
+                    {'isin': 'FR1', 'title': 't', 'content': 'x' * 20001}, {'isin': 'FR1', 'title': 't'}):
+            self.assertEqual(self.call('/api/news/articles', bad, token=token)[0], 400)
+
+    def test_tracking_prompt_and_revocation(self):
+        token = self.call('/api/news/tokens', {'name': 'k'}, 'alice')[1]
+        self.assertEqual(self.call('/api/news/tracked', {'identifiers': ['us0378331005', 'FR0000120271']}, 'alice')[1],
+                         {'tracked': ['FR0000120271', 'US0378331005']})
+        config = self.call('/api/news/config', cookie='alice')[1]
+        self.assertEqual([i['identifier'] for i in config['instruments'] if i['tracked']], ['FR0000120271', 'US0378331005'])
+        self.assertEqual(self.call('/api/news/prompt', {'tokenId': token['id'], 'identifiers': [], 'interval': '60'}, 'alice')[0], 400)
+        self.assertEqual(self.call('/api/news/prompt', {'tokenId': token['id'], 'identifiers': ['FR0000120271'], 'interval': '60'}, 'bob')[0], 400)
+        prompt = self.call('/api/news/prompt', {'tokenId': token['id'], 'identifiers': ['FR0000120271'], 'interval': '60'}, 'alice')[1]['prompt']
+        self.assertIn(token['token'], prompt)
+        self.assertIn(self.base + '/api/news/articles', prompt)
+        self.assertIn('FR0000120271', prompt)
+        self.assertEqual(self.call('/api/news/delete-token', {'id': token['id']}, 'bob')[0], 400)
+        self.assertEqual(self.call('/api/news/delete-token', {'id': token['id']}, 'alice')[0], 200)
+        self.assertEqual(self.call('/api/news/articles', {'isin': 'FR1', 'title': 't', 'content': 'c'}, token=token['token'])[0], 401)
+
+
+if __name__ == '__main__':
+    unittest.main()
