@@ -558,3 +558,5 @@ Object.assign(EN, {
 });
 
 Object.assign(EN, { 'Synchronisation…': 'Syncing…' });
+
+Object.assign(EN, { 'Synchronisation des données…': 'Syncing data…' });
