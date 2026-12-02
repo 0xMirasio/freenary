@@ -168,6 +168,7 @@ async function loadWatchlist(preferred) {
     chartRequest++;
     selected = '';
     resistance.load('');
+    loadMeasure('');
     data = undefined;
     replaceCandles(undefined, false);
     ruler.clear();
@@ -181,6 +182,40 @@ function historyQuery(identifier, useArchive = false) {
   return new URLSearchParams({
     identifier, period, extended: extended ? '1' : '0', archive: useArchive ? '1' : '0', trend: trendVisible ? '1' : '0'
   });
+}
+
+const FUTURE_BARS = 800;
+let timeline = [];
+function futureTimes(times) {
+  if (times.length < 2) return [];
+  const gaps = times.slice(-60).map((time, index, list) => time - list[index - 1]).slice(1).filter(gap => gap > 0).sort((a, b) => a - b);
+  const step = gaps[Math.floor(gaps.length / 2)];
+  if (!step) return [];
+  const daily = step >= 82800 && step <= 90000;
+  const result = [];
+  let time = times.at(-1);
+  while (result.length < FUTURE_BARS) {
+    time += step;
+    if (daily && [0, 6].includes(new Date(time * 1000).getUTCDay())) continue;
+    result.push(time);
+  }
+  return result;
+}
+function timeToX(time) {
+  if (!timeline.length || !Number.isFinite(time)) return null;
+  let low = 0, high = timeline.length - 1;
+  if (time < timeline[0]) {
+    const step = (timeline[1] ?? timeline[0] + 1) - timeline[0];
+    return chart.timeScale().logicalToCoordinate((time - timeline[0]) / step);
+  }
+  if (time > timeline[high]) return null;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (timeline[middle] < time) low = middle + 1; else high = middle;
+  }
+  const next = low, previous = Math.max(0, low - 1);
+  const fraction = timeline[next] === timeline[previous] ? 0 : (time - timeline[previous]) / (timeline[next] - timeline[previous]);
+  return chart.timeScale().logicalToCoordinate(previous + (next === previous ? 0 : fraction));
 }
 
 function replaceCandles(result, preserveView, keepRightEdge = false) {
@@ -200,7 +235,9 @@ function replaceCandles(result, preserveView, keepRightEdge = false) {
   changingSeries = true;
   try {
     scale.applyOptions({ timeVisible: result?.interval === '1h' });
-    series.setData(candles);
+    const future = futureTimes(candles.map(bar => bar.time));
+    timeline = candles.map(bar => bar.time).concat(future);
+    series.setData([...candles, ...future.map(time => ({ time }))]);
     volumeSeries.setData(candles.map(bar => {
       if (!Number.isFinite(bar.volume)) return { time: bar.time };
       const color = palette[bar.phase || (bar.close >= bar.open ? 'up' : 'down')];
@@ -224,6 +261,7 @@ async function select(identifier, preserveView = false) {
   $('#marketArchiveStatus').textContent = '';
   selected = identifier;
   resistance.load(identifier);
+  loadMeasure(identifier);
   archiveRequest = null;
   archiveRetryAt = 0;
   trendRequest++;
@@ -450,6 +488,7 @@ series.attachPrimitive(clouds);
 class Ruler {
   constructor() {
     this.points = [];
+    this.saved = null;
     this.preview = null;
     this.view = { zOrder: () => 'top', renderer: () => this };
   }
@@ -473,30 +512,43 @@ class Ruler {
     this.preview = point;
     this.update();
   }
-  result(end = this.points[1] || this.preview) {
-    const start = this.points[0];
+  compute(start, end, short) {
     if (!start || !end || start.price === 0) return null;
-    const short = $('#marketSide').value === 'short';
     const change = (end.price - start.price) * (short ? -1 : 1);
     return { start, end, short, change, percent: change / Math.abs(start.price) * 100 };
+  }
+  result(end = this.points[1] || this.preview) {
+    return this.compute(this.points[0], end, $('#marketSide').value === 'short');
   }
   update() {
     this.requestUpdate?.();
     const node = $('#marketMeasureResult');
     node.hidden = !measureActive;
+    const save = $('#marketMeasureSave');
+    const complete = this.points.length === 2;
+    save.disabled = !complete && !this.saved;
+    save.setAttribute('aria-pressed', String(Boolean(this.saved) && !complete));
+    const label = complete ? 'Enregistrer cette mesure de façon permanente' : this.saved ? 'Retirer la mesure enregistrée' : 'Tracez une mesure pour l’enregistrer';
+    save.title = label; save.setAttribute('aria-label', label);
     if (!measureActive) return;
     const result = this.result(this.points[1] || null);
     node.textContent = result
       ? `${result.short ? 'Short' : 'Long'} ${percentText(result.percent)} · ${money(result.start.price, data?.currency)} → ${money(result.end.price, data?.currency)} · hors frais`
       : this.points.length ? 'Choisissez le niveau de sortie.' : 'Choisissez un niveau d’entrée puis un niveau de sortie.';
   }
+  setSaved(saved) {
+    this.saved = saved || null;
+    this.update();
+  }
   draw(target) {
-    const start = this.points[0];
-    if (!start) return;
-    const point = value => [chart.timeScale().timeToCoordinate(value.time), series.priceToCoordinate(value.price)];
+    if (this.saved) this.drawOne(target, this.saved.start, this.saved.end, this.saved.short);
+    if (this.points[0]) this.drawOne(target, this.points[0], this.result()?.end ?? null, $('#marketSide').value === 'short', true);
+  }
+  drawOne(target, start, end, short, live = false) {
+    const point = value => [timeToX(value.time), series.priceToCoordinate(value.price)];
     const [x1, y1] = point(start);
     if (x1 == null || y1 == null) return;
-    const result = this.result();
+    const result = end ? this.compute(start, end, short) : null;
     target.useMediaCoordinateSpace(({ context, mediaSize }) => {
       const ctx = context;
       ctx.save();
@@ -509,7 +561,9 @@ class Ruler {
         ctx.globalAlpha = 0.10;
         ctx.fillRect(Math.min(x1, x2), Math.min(y1, y2), Math.max(2, Math.abs(x2-x1)), Math.max(2, Math.abs(y2-y1)));
         ctx.globalAlpha = 1;
+        if (!live) ctx.setLineDash([6, 4]);
         ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+        ctx.setLineDash([]);
         ctx.beginPath(); ctx.arc(x2, y2, 4, 0, 2 * Math.PI); ctx.fill();
         const label = percentText(result.percent);
         ctx.font = 'bold 24px system-ui, sans-serif';
@@ -651,6 +705,35 @@ $('#marketMeasure').addEventListener('click', event => {
   ruler.clear();
 });
 $('#marketSide').addEventListener('change', () => ruler.update());
+let measureRequest = 0;
+async function loadMeasure(identifier) {
+  const token = ++measureRequest;
+  ruler.setSaved(null);
+  if (!identifier) return;
+  try {
+    const result = await api('/api/trading/measure?identifier=' + encodeURIComponent(identifier));
+    if (token === measureRequest && selected === identifier) ruler.setSaved(result.measure);
+  } catch { /* the saved measure is optional */ }
+}
+$('#marketMeasureSave').addEventListener('click', async () => {
+  const button = $('#marketMeasureSave');
+  if (!selected || button.disabled) return;
+  const identifier = selected, token = ++measureRequest;
+  const complete = ruler.points.length === 2;
+  button.disabled = true;
+  try {
+    const body = complete
+      ? { identifier, start: { time: Math.round(ruler.points[0].time), price: ruler.points[0].price },
+          end: { time: Math.round(ruler.points[1].time), price: ruler.points[1].price }, short: $('#marketSide').value === 'short' }
+      : { identifier, remove: true };
+    const result = await api('/api/trading/measure', body);
+    if (token === measureRequest && selected === identifier) {
+      ruler.points = []; ruler.preview = null; ruler.setSaved(result.measure);
+      $('#marketStatus').textContent = result.measure ? 'Mesure enregistrée.' : 'Mesure retirée.';
+    }
+  } catch (error) { $('#marketStatus').textContent = error.message; }
+  finally { ruler.update(); }
+});
 const resistance = mountResistance({
   chart,series,host:chartHost,button:$('#marketResistance'),status:$('#marketDrawingStatus'),
   removeButton:$('#marketDeleteZone'),api,pricePoint:chartPointer,currentCandles:()=>candles,

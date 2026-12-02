@@ -33,6 +33,16 @@ CREATE TABLE IF NOT EXISTS trading_zones (
     low REAL NOT NULL,
     high REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS trading_measures (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    identifier TEXT NOT NULL,
+    start_time INTEGER NOT NULL,
+    start_price REAL NOT NULL,
+    end_time INTEGER NOT NULL,
+    end_price REAL NOT NULL,
+    short INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, identifier)
+);
 CREATE INDEX IF NOT EXISTS trading_zones_instrument ON trading_zones(user_id,identifier);
 """
 
@@ -195,6 +205,42 @@ class TradingWorkspace:
                 "SELECT id,start_time AS start,end_time AS end,low,high FROM trading_zones "
                 "WHERE user_id=? AND identifier=? ORDER BY id", (user_id, identifier),
             )]
+
+    def measure(self, user_id, raw_identifier):
+        identifier = identifier_value(raw_identifier)
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT * FROM trading_measures WHERE user_id=? AND identifier=?", (user_id, identifier)).fetchone()
+        if not row:
+            return None
+        return {"start": {"time": row["start_time"], "price": row["start_price"]},
+                "end": {"time": row["end_time"], "price": row["end_price"]}, "short": bool(row["short"])}
+
+    def change_measure(self, user_id, data):
+        identifier = identifier_value(data.get("identifier"))
+        if identifier not in {item["identifier"] for item in self.instruments(user_id)}:
+            raise ValueError("Cet instrument ne figure pas dans votre liste.")
+        with closing(self.connect()) as db, db:
+            if data.get("remove") is True:
+                db.execute("DELETE FROM trading_measures WHERE user_id=? AND identifier=?", (user_id, identifier))
+                return None
+            points = []
+            for key in ("start", "end"):
+                point = data.get(key)
+                if not isinstance(point, dict):
+                    raise ValueError("Mesure invalide.")
+                time, price = point.get("time"), point.get("price")
+                if type(time) is not int or not 0 <= time <= 7258118400:
+                    raise ValueError("Dates de la mesure invalides.")
+                if type(price) not in (float, int) or not math.isfinite(price) or not 0 < price <= 1e12:
+                    raise ValueError("Les prix de la mesure doivent être positifs.")
+                points.append((time, float(price)))
+            if not isinstance(data.get("short"), bool):
+                raise ValueError("Sens de la mesure invalide.")
+            db.execute("INSERT INTO trading_measures VALUES (?,?,?,?,?,?,?) ON CONFLICT(user_id,identifier) DO UPDATE SET "
+                       "start_time=excluded.start_time,start_price=excluded.start_price,end_time=excluded.end_time,"
+                       "end_price=excluded.end_price,short=excluded.short",
+                       (user_id, identifier, points[0][0], points[0][1], points[1][0], points[1][1], int(data["short"])))
+        return self.measure(user_id, identifier)
 
     def change_drawing(self, user_id, data):
         identifier = identifier_value(data.get("identifier"))

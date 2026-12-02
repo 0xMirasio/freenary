@@ -1017,7 +1017,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.news_get(parsed)
             except ValueError as error:
                 return self.send_json(400, {"error": str(error)})
-        if parsed.path in {"/api/trading", "/api/trading/history", "/api/trading/drawings"}:
+        if parsed.path in {"/api/trading", "/api/trading/history", "/api/trading/drawings", "/api/trading/measure"}:
             user = self.require_user()
             if not user:
                 return
@@ -1025,6 +1025,8 @@ class Handler(SimpleHTTPRequestHandler):
                 if parsed.path == "/api/trading":
                     return self.send_json(200, trading_workspace.state(user["id"]))
                 query = parse_qs(parsed.query)
+                if parsed.path == "/api/trading/measure":
+                    return self.send_json(200, {"measure": trading_workspace.measure(user["id"], query.get("identifier", [""])[0])})
                 if parsed.path == "/api/trading/drawings":
                     return self.send_json(200, {"zones": trading_workspace.drawings(user["id"], query.get("identifier", [""])[0])})
                 return self.send_json(200, trading_service.history(user["id"],
@@ -1100,7 +1102,7 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             if parsed.path.startswith("/api/news/"):
                 return self.news_post(parsed)
-            if parsed.path in {"/api/trading/preferences", "/api/trading/organization", "/api/trading/drawings"}:
+            if parsed.path in {"/api/trading/preferences", "/api/trading/organization", "/api/trading/drawings", "/api/trading/measure"}:
                 user = self.require_user()
                 if not user:
                     return
@@ -1112,6 +1114,8 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json(200, trading_workspace.preference(uid, data.get("trend")))
                 if parsed.path.endswith("/organization"):
                     return self.send_json(200, trading_workspace.organize(uid, data))
+                if parsed.path.endswith("/measure"):
+                    return self.send_json(200, {"measure": trading_workspace.change_measure(uid, data)})
                 return self.send_json(200, {"zones": trading_workspace.change_drawing(uid, data)})
             if parsed.path == "/api/trading/watchlist":
                 user = self.require_user()
