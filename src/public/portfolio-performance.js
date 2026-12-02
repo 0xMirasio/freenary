@@ -11,17 +11,17 @@ const periods = {
   all: ['TOUT', 'depuis le début', Infinity]
 };
 
-const decimal = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { maximumFractionDigits: 2 });
-const compact = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { notation: 'compact', maximumFractionDigits: 1 });
-const dateLabel = new Intl.DateTimeFormat((window.LOCALE||'fr-FR'), { day: '2-digit', month: 'short' });
-const tooltipDate = new Intl.DateTimeFormat((window.LOCALE||'fr-FR'));
+const decimal = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { maximumFractionDigits: 2 });
+const compact = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { notation: 'compact', maximumFractionDigits: 1 });
+const dateLabel = new Intl.DateTimeFormat((globalThis.LOCALE||'fr-FR'), { day: '2-digit', month: 'short' });
+const tooltipDate = new Intl.DateTimeFormat((globalThis.LOCALE||'fr-FR'));
 
 export function mountPortfolioPerformance(container, {
   fractionDigits = 0,
   resetId = 'resetGraphButton',
   emptyMessage = 'Importez un CSV pour commencer le suivi'
 } = {}) {
-  const euro = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { style: 'currency', currency: 'EUR', maximumFractionDigits: fractionDigits });
+  const euro = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { style: 'currency', currency: 'EUR', maximumFractionDigits: fractionDigits });
   const signedEuro = value => Number.isFinite(value) ? `${value >= 0 ? '+' : '−'}${euro.format(Math.abs(value))}` : '—';
   const percent = value => Number.isFinite(value) ? `${value >= 0 ? '+' : ''}${decimal.format(value)} %` : '—';
   let selected = '1d';

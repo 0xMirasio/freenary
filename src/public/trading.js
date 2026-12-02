@@ -8,10 +8,10 @@ import { mountResistance } from './trading-drawings.js?v=20261202-delete';
 
 const $ = selector => document.querySelector(selector);
 const chartHost = $('#marketCanvas');
-const decimal = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { maximumFractionDigits: 4 });
-const signed = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { maximumFractionDigits: 4, signDisplay: 'exceptZero' });
-const volumeFormat = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { notation: 'compact', maximumFractionDigits: 2 });
-const percent = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { maximumFractionDigits: 2, signDisplay: 'exceptZero' });
+const decimal = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { maximumFractionDigits: 4 });
+const signed = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { maximumFractionDigits: 4, signDisplay: 'exceptZero' });
+const volumeFormat = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { notation: 'compact', maximumFractionDigits: 2 });
+const percent = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { maximumFractionDigits: 2, signDisplay: 'exceptZero' });
 const palette = {
   up: '#16886d', down: '#d34c5b', pre: '#8763bd', post: '#b4782c'
 };
@@ -58,7 +58,7 @@ const chart = createChart(chartHost, {
     barSpacing: 10, minBarSpacing: 0.02, rightOffset: 3,
     lockVisibleTimeRangeOnResize: true, tickMarkFormatter: formatTick
   },
-  localization: { locale: (window.LOCALE||'fr-FR'), timeFormatter: time => formatTime(time, true, candlesByTime.get(time)?.resolution) },
+  localization: { locale: (globalThis.LOCALE||'fr-FR'), timeFormatter: time => formatTime(time, true, candlesByTime.get(time)?.resolution) },
   handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
   handleScale: {
     axisPressedMouseMove: { time: true, price: true },
@@ -97,9 +97,9 @@ const direction = value => value > 0 ? 'market-up' : value < 0 ? 'market-down' :
 function exchangeDate(time, options) {
   const date = new Date(Number(time) * 1000);
   try {
-    return date.toLocaleString((window.LOCALE||'fr-FR'), { ...options, timeZone: data?.timezone || 'UTC' });
+    return date.toLocaleString((globalThis.LOCALE||'fr-FR'), { ...options, timeZone: data?.timezone || 'UTC' });
   } catch {
-    return date.toLocaleString((window.LOCALE||'fr-FR'), { ...options, timeZone: 'UTC' });
+    return date.toLocaleString((globalThis.LOCALE||'fr-FR'), { ...options, timeZone: 'UTC' });
   }
 }
 function formatTime(time, full = false, resolution = data?.interval) {

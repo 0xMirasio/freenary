@@ -1,5 +1,5 @@
 const $ = selector => document.querySelector(selector);
-const dateFormat = new Intl.DateTimeFormat((window.LOCALE||'fr-FR'), { dateStyle: 'medium', timeStyle: 'short' });
+const dateFormat = new Intl.DateTimeFormat((globalThis.LOCALE||'fr-FR'), { dateStyle: 'medium', timeStyle: 'short' });
 const state = { config: null, selected: new Set(), page: 1, filter: '' };
 
 async function api(path, body) {

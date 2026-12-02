@@ -6,13 +6,13 @@ import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=202612
 import { comparisonPeriods, comparisonSeriesForPeriod } from '/comparison.js?v=20261202-operation-history-v1';
 
 const $ = selector => document.querySelector(selector);
-const money = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { style:'currency', currency:'EUR', maximumFractionDigits:2 });
-const dollars = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { style:'currency', currency:'USD', currencyDisplay:'code', maximumFractionDigits:2 });
-const number = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { maximumFractionDigits:2 });
+const money = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { style:'currency', currency:'EUR', maximumFractionDigits:2 });
+const dollars = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { style:'currency', currency:'USD', currencyDisplay:'code', maximumFractionDigits:2 });
+const number = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { maximumFractionDigits:2 });
 const escape = value => String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const signed = value => `${value>=0?'+':'−'}${money.format(Math.abs(value))}`;
 const pct = value => Number.isFinite(value) ? `${value>=0?'+':''}${number.format(value)} %` : '—';
-const date = timestamp => new Date(timestamp).toLocaleString((window.LOCALE||'fr-FR'),{dateStyle:'short',timeStyle:'short'});
+const date = timestamp => new Date(timestamp).toLocaleString((globalThis.LOCALE||'fr-FR'),{dateStyle:'short',timeStyle:'short'});
 const journalPrice = t => t.currency==='USD' ? `${dollars.format(t.original_price)}<small class="table-note">${money.format(t.price)} · 1 USD = ${number.format(t.fx_rate)} EUR</small>` : money.format(t.price);
 let data;
 let busy = false;

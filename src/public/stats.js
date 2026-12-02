@@ -1,5 +1,5 @@
-const amount = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { style: 'currency', currency: 'EUR', maximumFractionDigits: 2 });
-const percent = new Intl.NumberFormat((window.LOCALE||'fr-FR'), { maximumFractionDigits: 2 });
+const amount = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { style: 'currency', currency: 'EUR', maximumFractionDigits: 2 });
+const percent = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { maximumFractionDigits: 2 });
 const escape = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 export function performanceSummary(assets) {
