@@ -15,7 +15,7 @@ export function positionVariation(asset,range) {
 }
 
 function icon(asset) {
-  if(asset.isCash)return '<span class="asset-icon fallback-icon">€</span>';
+  if(asset.isCash)return `<span class="asset-icon fallback-icon">${asset.currency==='USD'?'$':'€'}</span>`;
   const label=escapePositionText((asset.symbol||asset.name||'•').slice(0,2));
   return `<img class="asset-icon" src="${escapePositionText(asset.icon||'/icons/'+asset.id+'.png')}" alt="" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span class="asset-icon fallback-icon" hidden>${label}</span>`;
 }
@@ -27,14 +27,14 @@ export function positionRow(asset,total,range,{actions,onAccount,quantityFormat=
   const since=variation.since?`Cours de référence : ${new Date(variation.since).toLocaleDateString((globalThis.LOCALE||'fr-FR'))}${variation.asOf?' · dernière cotation : '+new Date(variation.asOf).toLocaleString((globalThis.LOCALE||'fr-FR')):''}`:'Historique boursier indisponible pour cette période';
   const highlight = asset.totalReturnPercent >= 30 ? 'position-strong-gain' :
     asset.totalReturnPercent <= -30 ? 'position-strong-loss' : '';
-  return `<tr class="${highlight}" data-position="${id}"><td><div class="asset-cell">${icon(asset)}<div><div class="asset-name">${name}</div><div class="asset-id">${escapePositionText(asset.symbol||asset.id)} · ${id}</div><div class="asset-holding">${asset.isCash?'Liquidités en EUR':quantityFormat.format(asset.shares)+' parts'}</div></div></div></td><td>${account}</td><td class="weight-cell"><div class="weight-label"><span>${weight===null?'—':decimal.format(weight)+' %'}</span></div><div class="weight-bar"><i style="width:${weight===null?0:Math.max(0,Math.min(100,weight))}%"></i></div></td><td>${quantityFormat.format(asset.shares)}</td><td>${nativePriceOnlyMarkup(asset.price,asset.currency,priceDigits)}</td><td>${asset.isCash?'—':nativePriceOnlyMarkup(asset.pruQuote,asset.pruQuoteCurrency,priceDigits)}</td><td><strong>${money(asset.value)}</strong></td><td class="${stateClass(asset.totalReturnPercent)}">${percent(asset.totalReturnPercent)}</td><td class="${stateClass(asset.totalReturn)}">${signed(asset.totalReturn)}</td>${actions?`<td>${actions(asset)}</td>`:''}<td data-column="variation" class="${stateClass(variation.amount)}" title="${escapePositionText(since)}">${signed(variation.amount)}<br><small>${percent(variation.percent)}</small></td></tr>`;
+  return `<tr class="${highlight}" data-position="${id}"><td><div class="asset-cell">${icon(asset)}<div><div class="asset-name">${name}</div><div class="asset-id">${escapePositionText(asset.symbol||asset.id)} · ${id}</div><div class="asset-holding">${asset.isCash?'Liquidités en '+escapePositionText(asset.currency||'EUR'):quantityFormat.format(asset.shares)+' parts'}</div></div></div></td><td>${account}</td><td class="weight-cell"><div class="weight-label"><span>${weight===null?'—':decimal.format(weight)+' %'}</span></div><div class="weight-bar"><i style="width:${weight===null?0:Math.max(0,Math.min(100,weight))}%"></i></div></td><td>${quantityFormat.format(asset.shares)}</td><td>${asset.isCash?'—':nativePriceOnlyMarkup(asset.price,asset.currency,priceDigits)}</td><td>${asset.isCash?'—':nativePriceOnlyMarkup(asset.pruQuote,asset.pruQuoteCurrency,priceDigits)}</td><td><strong>${money(asset.value)}</strong></td><td class="${stateClass(asset.totalReturnPercent)}">${percent(asset.totalReturnPercent)}</td><td class="${stateClass(asset.totalReturn)}">${signed(asset.totalReturn)}</td>${actions?`<td>${actions(asset)}</td>`:''}<td data-column="variation" class="${stateClass(variation.amount)}" title="${escapePositionText(since)}">${signed(variation.amount)}<br><small>${percent(variation.percent)}</small></td></tr>`;
 }
 
 export function createPositionTable({table,body,search,groupButton,variationSelect,actions,onAccount,onAction,priceDigits,quantityDigits=8,emptyText='Aucune position à afficher.'}) {
   let assets=[],total=0,grouped=false,range=variationSelect.value||'1d',sort={key:null,direction:'desc'};
   const columns=actions?11:10;
   const quantityFormat=new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'),{maximumFractionDigits:quantityDigits});
-  const sortValue=asset=>sort.key==='variation'?positionVariation(asset,range).amount:asset[sort.key];
+  const sortValue=asset=>sort.key==='variation'?positionVariation(asset,range).amount:sort.key==='weight'?(total?asset.value/total:null):asset[sort.key];
   function render() {
     const query=search.value.trim().toLocaleLowerCase((globalThis.LOCALE||'fr-FR'));
     const rows=assets.filter(a=>!query||`${a.name} ${a.symbol||''} ${a.id} ${a.group}`.toLocaleLowerCase((globalThis.LOCALE||'fr-FR')).includes(query));

@@ -7,10 +7,15 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from variations import market_variations, holding_opened_at
 
+CASH_CURRENCIES = {"LIQUIDITY_EURO": "EUR", "LIQUIDITY_USD": "USD"}
+CASH_IDS = {currency: identifier for identifier, currency in CASH_CURRENCIES.items()}
+DEFAULT_USD_RATE = 0.86
+
 PAPER_SCHEMA = """
 CREATE TABLE IF NOT EXISTS paper_accounts (
  user_id INTEGER PRIMARY KEY REFERENCES users(id), initial_cash REAL NOT NULL,
- cash REAL NOT NULL, created_at INTEGER NOT NULL);
+ cash REAL NOT NULL, created_at INTEGER NOT NULL,
+ cash_usd REAL NOT NULL DEFAULT 0, usd_rate REAL NOT NULL DEFAULT 0.86);
 CREATE TABLE IF NOT EXISTS paper_positions (
  user_id INTEGER NOT NULL REFERENCES users(id), identifier TEXT NOT NULL,
  name TEXT NOT NULL, shares REAL NOT NULL, cost REAL NOT NULL,
@@ -54,6 +59,11 @@ def positive_number(value, label, maximum=1e12, allow_zero=False):
 
 def migrate_paper(db):
     """Preserve existing paper holdings while enabling one symbol per envelope."""
+    account_columns = {r['name'] for r in db.execute('PRAGMA table_info(paper_accounts)')}
+    if 'cash_usd' not in account_columns:
+        db.execute('ALTER TABLE paper_accounts ADD COLUMN cash_usd REAL NOT NULL DEFAULT 0')
+    if 'usd_rate' not in account_columns:
+        db.execute(f'ALTER TABLE paper_accounts ADD COLUMN usd_rate REAL NOT NULL DEFAULT {DEFAULT_USD_RATE}')
     if 'group_name' not in {r['name'] for r in db.execute('PRAGMA table_info(paper_positions)')}:
         db.execute('BEGIN IMMEDIATE')
         db.execute("CREATE TABLE paper_positions_v2 (user_id INTEGER NOT NULL REFERENCES users(id), identifier TEXT NOT NULL, name TEXT NOT NULL, shares REAL NOT NULL, cost REAL NOT NULL, price REAL NOT NULL, quoted_at INTEGER NOT NULL DEFAULT 0, group_name TEXT NOT NULL DEFAULT 'Virtuel', PRIMARY KEY(user_id,identifier,group_name))")
@@ -110,8 +120,8 @@ def native_pru_from_journal(trades, position, currency):
 
 
 class PaperService:
-    def __init__(self, connect, quote):
-        self.connect, self.quote = connect, quote
+    def __init__(self, connect, quote, usd_rate=None):
+        self.connect, self.quote, self.usd_rate = connect, quote, usd_rate
         self.locks = {}
         self.guard = threading.Lock()
 
@@ -120,7 +130,8 @@ class PaperService:
             return self.locks.setdefault(user_id, threading.RLock())
 
     def snapshot(self, db, user_id):
-        cash = db.execute('SELECT cash FROM paper_accounts WHERE user_id=?', (user_id,)).fetchone()['cash']
+        account = db.execute('SELECT cash,cash_usd,usd_rate FROM paper_accounts WHERE user_id=?', (user_id,)).fetchone()
+        cash = account['cash'] + account['cash_usd']*account['usd_rate']
         value = cash + db.execute('SELECT COALESCE(SUM(shares*price),0) FROM paper_positions WHERE user_id=?', (user_id,)).fetchone()[0]
         last = db.execute('SELECT MAX(recorded_at) FROM paper_snapshots WHERE user_id=?', (user_id,)).fetchone()[0] or 0
         timestamp = max(int(time.time()*1000), last+1)
@@ -133,7 +144,7 @@ class PaperService:
             db.execute('BEGIN IMMEDIATE')
             if db.execute('SELECT 1 FROM paper_accounts WHERE user_id=?', (user_id,)).fetchone():
                 raise ValueError('Votre portefeuille virtuel existe déjà.')
-            db.execute('INSERT INTO paper_accounts VALUES(?,?,?,?)', (user_id,initial_cash,initial_cash,int(time.time()*1000)))
+            db.execute('INSERT INTO paper_accounts(user_id,initial_cash,cash,created_at) VALUES(?,?,?,?)', (user_id,initial_cash,initial_cash,int(time.time()*1000)))
             self.snapshot(db,user_id)
 
     def trade(self, user_id, data):
@@ -155,7 +166,7 @@ class PaperService:
             if not account:
                 raise ValueError('Créez d’abord votre portefeuille virtuel.')
             position = db.execute('SELECT * FROM paper_positions WHERE user_id=? AND identifier=? AND group_name=?', (user_id,identifier,group)).fetchone()
-            cash = account['cash']
+            cash, cash_usd = account['cash'], account['cash_usd']
             quantity, cost = (position['shares'], position['cost']) if position else (0,0)
             if side == 'sell' and data.get('sellAll') is True:
                 shares = quantity
@@ -163,14 +174,22 @@ class PaperService:
             if amount > 1e12:
                 raise ValueError('Montant simulé trop élevé.')
             if side == 'buy':
-                if amount > cash + 1e-8:
+                # A dollar purchase spends dollar liquidity first; the rest comes from euros at the trade rate.
+                from_usd = min(cash_usd, shares*original_price) if currency == 'USD' else 0.0
+                from_eur = amount - from_usd*rate
+                if from_eur > cash + 1e-8:
                     raise ValueError('Liquidités virtuelles insuffisantes.')
-                quantity, cost, cash = quantity+shares, cost+amount, max(0,cash-amount)
+                quantity, cost = quantity+shares, cost+amount
+                cash, cash_usd = max(0,cash-from_eur), max(0,cash_usd-from_usd)
             else:
                 if not position or shares > quantity:
                     raise ValueError('Quantité supérieure à votre position virtuelle.')
                 cost = cost*(quantity-shares)/quantity
-                quantity, cash = quantity-shares, cash+amount
+                quantity = quantity-shares
+                if currency == 'USD':
+                    cash_usd += shares*original_price
+                else:
+                    cash += amount
             if quantity <= 1e-12:
                 db.execute('DELETE FROM paper_positions WHERE user_id=? AND identifier=? AND group_name=?', (user_id,identifier,group))
                 db.execute('DELETE FROM paper_asset_snapshots WHERE user_id=? AND identifier=? AND group_name=?',(user_id,identifier,group))
@@ -178,10 +197,25 @@ class PaperService:
                 name = position['name'] if position else str(data.get('name') or identifier)[:120]
                 db.execute('INSERT INTO paper_positions VALUES(?,?,?,?,?,?,0,?) ON CONFLICT(user_id,identifier,group_name) DO UPDATE SET name=excluded.name,shares=excluded.shares,cost=excluded.cost,price=excluded.price,quoted_at=0',
                            (user_id,identifier,name,quantity,cost,price,group))
-            db.execute('UPDATE paper_accounts SET cash=? WHERE user_id=?', (cash,user_id))
+            db.execute("UPDATE paper_accounts SET cash=?,cash_usd=?,usd_rate=CASE WHEN ?='USD' THEN ? ELSE usd_rate END WHERE user_id=?",
+                       (cash,cash_usd,currency,rate,user_id))
             db.execute('INSERT INTO paper_trades(user_id,identifier,side,shares,price,recorded_at,group_name,currency,original_price,fx_rate) VALUES(?,?,?,?,?,?,?,?,?,?)',
                        (user_id,identifier,side,shares,price,int(time.time()*1000),group,currency,original_price,rate))
             self.snapshot(db,user_id)
+
+    def set_cash(self, user_id, data):
+        """Let the user correct a liquidity balance; no operation is journalled."""
+        currency = data.get('currency', 'EUR')
+        if currency not in ('EUR', 'USD'):
+            raise ValueError('Choisissez EUR ou USD.')
+        amount = positive_number(data.get('amount'), 'Montant des liquidités', allow_zero=True)
+        column = 'cash' if currency == 'EUR' else 'cash_usd'
+        with self.lock(user_id), self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if not db.execute('SELECT 1 FROM paper_accounts WHERE user_id=?', (user_id,)).fetchone():
+                raise ValueError('Créez d’abord votre portefeuille virtuel.')
+            db.execute(f'UPDATE paper_accounts SET {column}=? WHERE user_id=?', (amount, user_id))
+            self.snapshot(db, user_id)
 
     def import_positions(self, user_id, positions, cash, text, filename):
         with self.lock(user_id), self.connect() as db:
@@ -189,9 +223,9 @@ class PaperService:
             account = db.execute('SELECT 1 FROM paper_accounts WHERE user_id=?',(user_id,)).fetchone()
             if not account:
                 capital = cash + sum(p['cost'] for p in positions)
-                db.execute('INSERT INTO paper_accounts VALUES(?,?,?,?)',(user_id,capital,cash,int(time.time()*1000)))
+                db.execute('INSERT INTO paper_accounts(user_id,initial_cash,cash,created_at) VALUES(?,?,?,?)',(user_id,capital,cash,int(time.time()*1000)))
             else:
-                db.execute('UPDATE paper_accounts SET cash=? WHERE user_id=?',(cash,user_id))
+                db.execute('UPDATE paper_accounts SET cash=?,cash_usd=0 WHERE user_id=?',(cash,user_id))
             db.execute('DELETE FROM paper_positions WHERE user_id=?',(user_id,))
             for p in positions:
                 db.execute('INSERT INTO paper_positions VALUES(?,?,?,?,?,?,?,?)',
@@ -237,7 +271,7 @@ class PaperService:
                 raise ValueError('Aucune simulation virtuelle à réinitialiser.')
             for table in ('paper_positions','paper_trades','paper_snapshots','paper_imports','paper_quotes','paper_asset_snapshots','paper_market_history'):
                 db.execute(f'DELETE FROM {table} WHERE user_id=?',(user_id,))
-            db.execute('UPDATE paper_accounts SET initial_cash=?,cash=?,created_at=? WHERE user_id=?',
+            db.execute('UPDATE paper_accounts SET initial_cash=?,cash=?,cash_usd=0,created_at=? WHERE user_id=?',
                        (initial_cash,initial_cash,int(time.time()*1000),user_id))
             self.snapshot(db,user_id)
 
@@ -309,7 +343,16 @@ class PaperService:
                 series = [{'time':r['recorded_at'],'value':r['value']} for r in db.execute('SELECT * FROM paper_snapshots WHERE user_id=? ORDER BY recorded_at',(user_id,))]
                 trades = [dict(r) for r in db.execute('SELECT * FROM paper_trades WHERE user_id=? ORDER BY id DESC',(user_id,))]
             account = dict(account)
-            value = account['cash']+sum(p['value'] for p in positions)
+            if self.usd_rate and (account['cash_usd'] or refresh):
+                try:
+                    rate = float(self.usd_rate())
+                    if math.isfinite(rate) and rate > 0:
+                        account['usd_rate'] = rate
+                        with self.connect() as db:
+                            db.execute('UPDATE paper_accounts SET usd_rate=? WHERE user_id=?', (rate,user_id))
+                except Exception:
+                    pass
+            value = account['cash']+account['cash_usd']*account['usd_rate']+sum(p['value'] for p in positions)
             return {'account':account,'positions':positions,'trades':trades,'series':series,
                     'value':value,'gain':value-account['initial_cash'],
                     'gainPercent':(value/account['initial_cash']-1)*100 if account['initial_cash'] else None,

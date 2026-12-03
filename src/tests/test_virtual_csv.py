@@ -142,7 +142,8 @@ class VirtualCsvTests(unittest.TestCase):
                 pea=next(p for p in partial['positions'] if p['group']=='PEA')
                 self.assertEqual(pea['shares'],3.5)
                 self.assertEqual(pea['cost'],245)
-                self.assertEqual(partial['account']['cash'],185)
+                self.assertEqual(partial['account']['cash'],50)
+                self.assertEqual(partial['account']['cash_usd'],150)
                 self.assertEqual(partial['trades'][0]['currency'],'USD')
                 with request('/api/virtual/position/sell',{'identifier':'AAA','group':'PEA','price':0,'confirmed':True,'user_id':1}) as response:
                     self.assertEqual(response.status,200)

@@ -1,3 +1,4 @@
+import { mountTabs } from '/tabs.js?v=20261203-views';
 const $ = selector => document.querySelector(selector);
 const dateFormat = new Intl.DateTimeFormat((globalThis.LOCALE||'fr-FR'), { dateStyle: 'medium', timeStyle: 'short' });
 const state = { config: null, selected: new Set(), page: 1, filter: '' };
@@ -127,7 +128,7 @@ async function loadArticles() {
   const data = await api('/api/news' + query);
   state.page = data.page;
   const list = $('#newsList'); list.replaceChildren();
-  if (!data.articles.length) list.append(node('p', 'Aucune actualité reçue pour le moment. Générez le prompt et planifiez-le pour alimenter ce flux.', 'muted'));
+  if (!data.articles.length) list.append(node('p', 'Aucune actualité reçue pour le moment. Ouvrez l’onglet « Générer tâches planifiées » pour alimenter ce flux.', 'muted'));
   for (const article of data.articles) {
     const sentiment = ['bullish', 'bearish'].includes(article.sentiment) ? article.sentiment : 'neutral';
     const score = Math.min(5, Math.max(1, Number(article.score) || 3));
@@ -176,10 +177,13 @@ $('#newsGenerate').addEventListener('click', async () => {
   $('#newsSetupError').textContent = '';
   try {
     await saving;
-    const { prompt } = await api('/api/news/prompt', { tokenId: Number($('#newsToken').value) || null, identifiers: [...state.selected], interval: $('#newsInterval').value, lang: document.documentElement.lang });
+    const { prompt } = await api('/api/news/prompt', { tokenId: Number($('#newsToken').value) || null, identifiers: [...state.selected], time: $('#newsTime').value || '08:00', lang: document.documentElement.lang });
     $('#newsPromptText').value = prompt; $('#newsPromptDialog').showModal();
   } catch (error) { $('#newsSetupError').textContent = error.message; }
 });
+try { $('#newsTime').value = localStorage.getItem('freenary.newsTime') || '08:00'; } catch { /* storage unavailable */ }
+$('#newsTime').addEventListener('change', () => { try { localStorage.setItem('freenary.newsTime', $('#newsTime').value); } catch { /* ignore */ } });
+mountTabs($('#viewTabs'), { initial: 'feed' });
 $('#newsPromptClose').addEventListener('click', () => $('#newsPromptDialog').close());
 $('#newsPromptCopy').addEventListener('click', async () => {
   const area = $('#newsPromptText'); area.select();

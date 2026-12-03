@@ -16,6 +16,7 @@ const ICONS = {
   globe: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.7 3.9 5.7 3.9 9s-1.3 6.3-3.9 9c-2.6-2.7-3.9-5.7-3.9-9S9.400 5.700 12 3z"/></svg>'
 };
 
+const VERSION = '1.1.0';
 const $ = (selector, root = document) => root.querySelector(selector);
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -206,6 +207,8 @@ window.freenarySync = {
 };
 
 function mount() {
+  const brandText = $('.topbar .brand span:last-child');
+  if (brandText) brandText.append(el('small', { class: 'brand-version', title: 'Version ' + VERSION }, 'v' + VERSION));
   const actions = $('.header-actions');
   const [themeButton, themePopover] = themeMenu();
   const [langButton, langPopover] = languageMenu();

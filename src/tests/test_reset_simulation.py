@@ -75,7 +75,8 @@ class ResetSimulationTests(unittest.TestCase):
                 with request('/api/virtual/position/sell',{'identifier':'TEST','price':150,'currency':'USD','fxRate':.9,'confirmed':True}) as response:
                     self.assertEqual(response.status,200)
                 p=self.paper.portfolio(2)
-                self.assertEqual(p['account']['cash'],1070)
+                self.assertEqual(p['account']['cash'],800)
+                self.assertEqual(p['account']['cash_usd'],300)
                 self.assertEqual(p['positions'],[])
                 self.assertEqual(p['trades'][0]['currency'],'USD')
                 self.assertEqual(p['trades'][0]['original_price'],150)

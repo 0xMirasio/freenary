@@ -83,12 +83,12 @@ class NewsTests(unittest.TestCase):
         self.call('/api/news/articles', {**base, 'title': 'D'}, token=token['token'])
         items = self.call('/api/news', cookie='alice')[1]['articles']
         self.assertEqual({(a['title'], a['score'], a['sentiment']) for a in items}, {('T', 5, 'bearish'), ('D', 3, 'neutral')})
-        prompt = self.call('/api/news/prompt', {'tokenId': token['id'], 'identifiers': ['FR1', 'US2'], 'interval': '6h'}, 'alice')[1]['prompt']
+        prompt = self.call('/api/news/prompt', {'tokenId': token['id'], 'identifiers': ['FR1', 'US2'], 'time': '06:30'}, 'alice')[1]['prompt']
         self.assertNotIn('{{', prompt)
-        english = self.call('/api/news/prompt', {'tokenId': token['id'], 'identifiers': ['FR1'], 'interval': '6h', 'lang': 'en'}, 'alice')[1]['prompt']
-        self.assertIn('Role and objective', english); self.assertNotIn('{{', english); self.assertIn('3 times a day', english)
-        self.assertIn('09h00, 15h00', prompt)
-        for expected in ('bullish', 'Bearer ' + token['token'], '(2)', '- FR1', '- US2', '21h00'):
+        english = self.call('/api/news/prompt', {'tokenId': token['id'], 'identifiers': ['FR1'], 'time': '06:30', 'lang': 'en'}, 'alice')[1]['prompt']
+        self.assertIn('Role and objective', english); self.assertNotIn('{{', english); self.assertIn('once a day at 06:30', english); self.assertIn('yesterday', english); self.assertNotIn('last 72 hours', english)
+        self.assertIn('à 06h30, heure de Paris', prompt); self.assertIn('la veille', prompt); self.assertNotIn('72 dernières', prompt)
+        for expected in ('bullish', 'Bearer ' + token['token'], '(2)', '- FR1', '- US2'):
             self.assertIn(expected, prompt.replace('Toutes', 'toutes'))
 
     def test_instrument_list_follows_tradingview(self):
@@ -102,6 +102,14 @@ class NewsTests(unittest.TestCase):
         self.call('/api/trading/watchlist', {'identifier': 'ZZZ', 'remove': True}, 'alice')
         self.assertEqual([item['identifier'] for item in self.call('/api/news/config', cookie='alice')[1]['instruments']], ['AAA'])
 
+    def test_default_and_invalid_schedule_time(self):
+        token = self.call('/api/news/tokens', {'name': 'k'}, 'alice')[1]
+        body = {'tokenId': token['id'], 'identifiers': ['FR1']}
+        self.assertIn('à 08h00', self.call('/api/news/prompt', body, 'alice')[1]['prompt'])
+        for bad in ('24:00', '8:00', '12:60', 'noon', 5):
+            self.assertEqual(self.call('/api/news/prompt', {**body, 'time': bad}, 'alice')[0], 400)
+        self.assertIn('à 23h59', self.call('/api/news/prompt', {**body, 'time': '23:59'}, 'alice')[1]['prompt'])
+
     def test_validation(self):
         token = self.call('/api/news/tokens', {'name': 'k'}, 'alice')[1]['token']
         for bad in ({'isin': 'bad isin', 'title': 't', 'content': 'c'}, {'isin': 'FR1', 'title': '', 'content': 'c'},
@@ -114,9 +122,9 @@ class NewsTests(unittest.TestCase):
                          {'tracked': ['FR0000120271', 'US0378331005']})
         config = self.call('/api/news/config', cookie='alice')[1]
         self.assertEqual([i['identifier'] for i in config['instruments'] if i['tracked']], ['FR0000120271', 'US0378331005'])
-        self.assertEqual(self.call('/api/news/prompt', {'tokenId': token['id'], 'identifiers': [], 'interval': '60'}, 'alice')[0], 400)
-        self.assertEqual(self.call('/api/news/prompt', {'tokenId': token['id'], 'identifiers': ['FR0000120271'], 'interval': '60'}, 'bob')[0], 400)
-        prompt = self.call('/api/news/prompt', {'tokenId': token['id'], 'identifiers': ['FR0000120271'], 'interval': '60'}, 'alice')[1]['prompt']
+        self.assertEqual(self.call('/api/news/prompt', {'tokenId': token['id'], 'identifiers': [], 'time': '08:00'}, 'alice')[0], 400)
+        self.assertEqual(self.call('/api/news/prompt', {'tokenId': token['id'], 'identifiers': ['FR0000120271'], 'time': '08:00'}, 'bob')[0], 400)
+        prompt = self.call('/api/news/prompt', {'tokenId': token['id'], 'identifiers': ['FR0000120271'], 'time': '08:00'}, 'alice')[1]['prompt']
         self.assertIn(token['token'], prompt)
         self.assertIn(self.base + '/api/news/articles', prompt)
         self.assertIn('FR0000120271', prompt)

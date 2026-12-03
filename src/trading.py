@@ -10,7 +10,7 @@ from contextlib import closing
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from paper import identifier_value
+from paper import CASH_CURRENCIES, identifier_value
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS trading_watchlist (
@@ -81,6 +81,27 @@ def extended_quote(bars, meta, now):
     return {**window, "time": last[0], "percent": (last[4] - reference) / reference * 100}
 
 
+LIVE_REFRESH = 60  # seconds between provider calls while a market is trading
+
+
+def market_is_live(bars, now):
+    """A regular-session bar from the last two hours means the instrument is trading right now."""
+    return bool(bars) and now - bars[-1][0] < 2*HOUR
+
+
+def apply_live_quote(bars, meta, quote):
+    """Overlay a fresher last-trade quote (price, unix time) on the latest hourly bar."""
+    if not quote or not isinstance(quote.get("price"), (int, float)) or quote["price"] <= 0 \
+            or not isinstance(quote.get("time"), int) or quote["time"] <= meta["asOf"]:
+        return
+    meta["price"], meta["asOf"] = quote["price"], quote["time"]
+    last = bars[-1]
+    if not last[6] and last[0] <= quote["time"] < last[0] + HOUR:
+        last[4] = quote["price"]
+        last[2] = max(last[2], quote["price"])
+        last[3] = min(last[3], quote["price"])
+
+
 def extract_bars(market, interval):
     meta = market.get("meta") or {}
     if meta.get("dataGranularity") != interval:
@@ -137,8 +158,9 @@ def session_change(bars, metadata):
 
 
 class TradingService:
-    def __init__(self, connect, csv_rows, resolve, fetch_market, refresh_logo=None):
+    def __init__(self, connect, csv_rows, resolve, fetch_market, refresh_logo=None, live_quote=None):
         self.connect = connect
+        self.live_quote = live_quote
         self.csv_rows = csv_rows
         self.resolve = resolve
         self.fetch_market = fetch_market
@@ -169,7 +191,7 @@ class TradingService:
                         held = float(row["shares"].replace(",", ".")) > 0
                     except ValueError:
                         continue
-                    if held and row["identifier"].upper() != "LIQUIDITY_EURO":
+                    if held and row["identifier"].upper() not in CASH_CURRENCIES:
                         add(row["identifier"], "Réel", row["name"])
             for row in db.execute("SELECT identifier,name FROM paper_positions WHERE user_id=? AND shares>0", (user_id,)):
                 add(row["identifier"], "Virtuel", row["name"])
@@ -198,7 +220,7 @@ class TradingService:
 
     def watch(self, user_id, identifier, remove=False):
         identifier = identifier_value(identifier)
-        if identifier == "LIQUIDITY_EURO":
+        if identifier in CASH_CURRENCIES:
             raise ValueError("Les liquidités ne sont pas un instrument coté.")
         item = next((entry for entry in self.instruments(user_id, include_hidden=True) if entry["identifier"] == identifier), None)
         with closing(self.connect()) as db, db:
@@ -224,9 +246,11 @@ class TradingService:
             needs_summary = interval == "1h" and previous_meta and (
                 "change" not in previous_meta or "extendedWindows" not in previous_meta
             )
-            if interval == "1h" and any(window["start"] <= now < window["end"]
-                                         for window in previous_meta.get("extendedWindows", [])):
-                refresh_after = min(refresh_after, 300)
+            if interval == "1h":
+                if any(window["start"] <= now < window["end"] for window in previous_meta.get("extendedWindows", [])):
+                    refresh_after = min(refresh_after, 300)
+                if row and row["bars"] and market_is_live(json.loads(row["bars"]), now):
+                    refresh_after = min(refresh_after, LIVE_REFRESH)
             if row and now - row["attempted_at"] < refresh_after:
                 if not needs_summary or row["attempted_at"] != row["updated_at"]:
                     return row
@@ -247,6 +271,11 @@ class TradingService:
                         oldest = now - 10*366*24*HOUR
                         bars = sorted((bar for bar in combined.values() if bar[0] >= oldest), key=lambda bar: bar[0])
                 if interval == "1h":
+                    if self.live_quote:
+                        try:
+                            apply_live_quote(bars, meta, self.live_quote(meta["symbol"] or symbol))
+                        except Exception as error:
+                            logging.info("Cotation directe %s : %s", identifier, error)
                     meta.update(session_change(bars, meta))
                     meta["extendedQuote"] = extended_quote(bars, meta, now)
                     logo_checked = previous_meta.get("logoChecked", 0)
@@ -340,4 +369,4 @@ class TradingService:
                 refresh()
             except Exception:
                 logging.exception("Actualisation de la liste de cotations")
-            time.sleep(max(1, 300 - (time.monotonic()-started)))
+            time.sleep(max(1, LIVE_REFRESH - (time.monotonic()-started)))

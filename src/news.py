@@ -1,12 +1,13 @@
 """News feed: per-user API tokens, tracked ISINs, article storage and the scheduled-task prompt."""
 import hashlib
+import re
 from pathlib import Path
 import hmac
 import secrets
 import time
 from contextlib import closing
 
-from paper import identifier_value
+from paper import CASH_CURRENCIES, identifier_value
 
 PROMPT_TEMPLATES = {code: Path(__file__).with_name(name).read_text(encoding="utf-8")
                     for code, name in (("fr", "news_prompt.md"), ("en", "news_prompt_en.md"))}
@@ -51,9 +52,14 @@ CREATE INDEX IF NOT EXISTS news_articles_user_date ON news_articles(user_id, cre
 CREATE INDEX IF NOT EXISTS news_articles_instrument ON news_articles(user_id, identifier, created_at DESC);
 """
 
-INTERVALS_EN = {"6h": "3 times a day, every 6 hours: 09:00, 15:00 (before the US open) and 21:00 (after the US close), Paris time",
-                "15": "15 minutes", "30": "30 minutes", "60": "hour", "180": "3 hours", "1440": "day"}
-INTERVALS = {"6h": "3 fois par jour, toutes les 6 heures : 09h00, 15h00 (avant l’ouverture US) et 21h00 (après la clôture US), heure de Paris", "15": "15 minutes", "30": "30 minutes", "60": "heure", "180": "3 heures", "1440": "jour"}
+DEFAULT_TIME = "08:00"
+TIME_PATTERN = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+
+
+def schedule_text(lang, at):
+    if lang == "en":
+        return f"once a day at {at}, Paris time; each run covers the previous day only"
+    return f"une fois par jour à {at.replace(':', 'h')}, heure de Paris ; chaque exécution ne couvre que la veille"
 
 
 def migrate(db):
@@ -98,7 +104,7 @@ class NewsService:
         instruments = [{"identifier": item["identifier"], "name": item.get("name"), "sources": item.get("sources", []),
                         "tracked": item["identifier"] in tracked, "articles": counts.get(item["identifier"], 0)}
                        for item in known.values()]
-        return {"tokens": tokens, "instruments": instruments, "intervals": INTERVALS}
+        return {"tokens": tokens, "instruments": instruments, "defaultTime": DEFAULT_TIME}
 
     def set_tracked(self, user_id, identifiers):
         if not isinstance(identifiers, list):
@@ -106,7 +112,7 @@ class NewsService:
         values = sorted({identifier_value(item) for item in identifiers})
         if len(values) > MAX_TRACKED:
             raise ValueError(f"Limite de {MAX_TRACKED} instruments suivis.")
-        if "LIQUIDITY_EURO" in values:
+        if any(value in CASH_CURRENCIES for value in values):
             raise ValueError("Les liquidités ne sont pas un instrument coté.")
         with closing(self.connect()) as db, db:
             db.execute("DELETE FROM news_tracked WHERE user_id=?", (user_id,))
@@ -129,10 +135,11 @@ class NewsService:
             if not db.execute("DELETE FROM news_tokens WHERE id=? AND user_id=?", (token_id, user_id)).rowcount:
                 raise ValueError("Token introuvable.")
 
-    def prompt(self, user_id, token_id, identifiers, interval, base_url, lang="fr"):
+    def prompt(self, user_id, token_id, identifiers, at, base_url, lang="fr"):
         lang = lang if lang in PROMPT_TEMPLATES else "fr"
-        if interval not in INTERVALS:
-            raise ValueError("Fréquence invalide.")
+        at = DEFAULT_TIME if at in (None, "") else at
+        if not isinstance(at, str) or not TIME_PATTERN.fullmatch(at):
+            raise ValueError("Heure d’exécution invalide (format HH:MM).")
         values = sorted({identifier_value(item) for item in identifiers or []})
         if not values:
             raise ValueError("Sélectionnez au moins un ISIN.")
@@ -142,7 +149,7 @@ class NewsService:
         if not row:
             raise ValueError("Choisissez un token.")
         lines = "\n".join(f"- {identifier}" + (f" — {names[identifier]}" if names.get(identifier) else "") for identifier in values)
-        replacements = {"FREQ": (INTERVALS_EN if lang == "en" else INTERVALS)[interval], "COUNT": str(len(values)), "COMPANIES": lines,
+        replacements = {"FREQ": schedule_text(lang, at), "COUNT": str(len(values)), "COMPANIES": lines,
                         "URL": base_url.rstrip("/") + "/api/news/articles", "TOKEN": row["token"], "EXAMPLE": values[0],
                         "TITLE_LIMIT": str(MAX_TITLE), "CONTENT_LIMIT": f"{MAX_CONTENT:,}".replace(",", " "), "BATCH": str(MAX_BATCH)}
         text = PROMPT_TEMPLATES[lang]

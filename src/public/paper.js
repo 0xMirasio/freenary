@@ -1,8 +1,10 @@
 const cv = name => (window.cssVar ? window.cssVar(name) : '') || '#888';
 import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261202-shared-performance';
-import { createPositionTable } from '/positions.js?v=20261202-workspace';
+import { createPositionTable } from '/positions.js?v=20261203-views';
 import { formatNativePrice } from '/quotes.js?v=20261202-shared-performance';
 import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=20261202-operation-history-v1';
+import { aggregate, compactEuro, mountAllocation } from '/allocation.js?v=20261203-views';
+import { mountTabs } from '/tabs.js?v=20261203-views';
 import { comparisonPeriods, comparisonSeriesForPeriod } from '/comparison.js?v=20261202-operation-history-v1';
 
 const $ = selector => document.querySelector(selector);
@@ -85,9 +87,42 @@ const virtualTable = document.body.dataset.page==='virtual'?createPositionTable(
   table:$('#virtualPositionsTable'),body:$('#virtualPositions'),search:$('#virtualSearchInput'),groupButton:$('#virtualGroupToggle'),variationSelect:$('#virtualVariationSelect'),
   priceDigits:2, quantityDigits:2,
   emptyText:'Votre portefeuille virtuel est vide. Simulez un achat pour ajouter une position.',
-  actions:p=>`<div class="position-row-actions"><button type="button" class="soft-button edit-position" data-index="${p.originalIndex}">Modifier</button><button type="button" class="soft-button sell-position" data-index="${p.originalIndex}">Supprimer / vendre</button></div>`,
-  onAction:event=>{const button=event.target.closest('.edit-position,.sell-position');if(button)openPosition(data.positions[Number(button.dataset.index)],button.classList.contains('edit-position')?'edit':'sell');}
+  actions:p=>p.isCash?`<div class="position-row-actions"><button type="button" class="soft-button edit-cash" data-currency="${p.currency}">Modifier</button></div>`:`<div class="position-row-actions"><button type="button" class="soft-button edit-position" data-index="${p.originalIndex}">Modifier</button><button type="button" class="soft-button sell-position" data-index="${p.originalIndex}">Supprimer / vendre</button></div>`,
+  onAction:event=>{const cash=event.target.closest('.edit-cash');if(cash)return openCashDialog(cash.dataset.currency);const button=event.target.closest('.edit-position,.sell-position');if(button)openPosition(data.positions[Number(button.dataset.index)],button.classList.contains('edit-position')?'edit':'sell');}
 }):null;
+
+const allocations = document.body.dataset.page==='virtual'?{
+  group: mountAllocation({donut:$('#groupDonut'),legend:$('#groupLegend'),idle:(items,total)=>({value:compactEuro(total),label:'Total'})}),
+  sector: mountAllocation({donut:$('#sectorDonut'),legend:$('#sectorLegend'),idle:items=>({value:String(items.length),label:'secteurs'})}),
+  asset: mountAllocation({donut:$('#assetDonut'),legend:$('#assetLegend'),idle:items=>({value:String(items.length),label:'lignes'})})
+}:null;
+
+/* Liquidities appear as ordinary lines of the investments table: one per currency. */
+function liquidityLines(account) {
+  const line=(currency,amount,rate)=>({
+    id:currency==='USD'?'LIQUIDITY_USD':'LIQUIDITY_EURO',identifier:currency==='USD'?'LIQUIDITY_USD':'LIQUIDITY_EURO',
+    name:currency==='USD'?'Liquidités (USD)':'Liquidités',symbol:currency,group:'Liquidités',sector:'Liquidités',
+    shares:amount,price:1,currency,fx:rate,value:amount*rate,cost:amount*rate,totalReturn:0,totalReturnPercent:0,isCash:true
+  });
+  return [line('EUR',account.cash,1),...(account.cash_usd>0?[line('USD',account.cash_usd,account.usd_rate||1)]:[])];
+}
+
+function renderVirtualDividends() {
+  const list=data.positions.flatMap(p=>(p.upcomingDividends||[]).map(event=>({p,event}))).sort((a,b)=>a.event.date.localeCompare(b.event.date));
+  $('#dividendTotal').textContent=money.format(list.reduce((sum,{p,event})=>sum+p.shares*event.amountPerShare,0));
+  $('#dividendList').innerHTML=list.length?list.map(({p,event})=>{const day=new Date(`${event.date}T12:00:00`),source=event.sourceUrl?`<a href="${escape(event.sourceUrl)}" target="_blank" rel="noopener">${escape(event.source||'')}</a>`:escape(event.source||'');return `<div class="dividend-item"><div class="date-box"><strong>${day.getDate()}</strong>${day.toLocaleDateString((globalThis.LOCALE||'fr-FR'),{month:'short'}).replace('.','')}</div><div><div class="name">${escape(p.name)} <span class="account-pill">${escape(p.group)}</span></div><div class="meta">${number.format(p.shares)} parts · ${number.format(event.amountPerShare)} € / part · déclaré${source?' · '+source:''}</div></div><div class="dividend-amount">+ ${money.format(p.shares*event.amountPerShare)}</div></div>`}).join(''):'<p class="muted">Aucun dividende futur déclaré pour vos positions simulées.</p>';
+}
+
+const cashDialog=$('#cashDialog');
+let editingCurrency='EUR';
+function openCashDialog(currency) {
+  editingCurrency=currency;
+  $('#cashTitle').textContent=`Liquidités virtuelles ${currency}`;
+  $('#cashLabel').textContent=`Montant disponible (${currency==='USD'?'USD $':'EUR €'})`;
+  $('#cashForm').elements.amount.value=currency==='USD'?data.account.cash_usd:data.account.cash;
+  $('#cashError').textContent='';
+  cashDialog.showModal();$('#cashForm').elements.amount.select();
+}
 
 function renderVirtual() {
   const exists=!!data.account;
@@ -102,17 +137,21 @@ function renderVirtual() {
     latentGain: total.gain,
     latentGainPercent: total.percent
   });
-  $('#paperCash').textContent=money.format(data.account.cash);
   $('#paperGain').textContent=signed(data.gain);
   $('#paperGainPercent').textContent=pct(data.gainPercent);
   $('#paperGain').className=data.gain<0?'negative':'positive';
   $('#paperGainPercent').className=data.gain<0?'negative':'positive';
   $('#initialCapital').textContent=`Capital de référence : ${money.format(data.account.initial_cash)} · créé le ${date(data.account.created_at)}`;
-  virtualTable.update(data.positions.map((p,index)=>({
+  const lines=data.positions.map((p,index)=>({
     ...p,id:p.identifier,symbol:p.quoteSymbol||p.identifier,originalIndex:index,
     price:p.quotePrice===null||p.quotePrice===undefined?p.price:p.quotePrice,currency:p.quoteCurrency||'EUR',
     totalReturn:p.gain,totalReturnPercent:p.gainPercent
-  })),data.value);
+  })).concat(liquidityLines(data.account));
+  virtualTable.update(lines,data.value);
+  allocations.group.update(aggregate(lines,'group'),data.value);
+  allocations.sector.update(aggregate(lines,'sector'),data.value);
+  allocations.asset.update(aggregate(lines,'id',(id,line)=>line.name||id),data.value);
+  renderVirtualDividends();
   const pages=Math.max(1,Math.ceil(data.trades.length/50));historyPage=Math.min(historyPage,pages);const operations=data.trades.slice((historyPage-1)*50,historyPage*50);
   $('#tradeHistory').innerHTML=operations.length?operations.map(t=>`<tr><td>${date(t.recorded_at)}</td><td><span class="trade-side ${t.side==='buy'?'buy':'sell'}">${t.side==='buy'?'Achat':t.side==='edit'?'Correction':'Vente'}</span></td><td>${escape(t.identifier)}<small class="table-note">${escape(t.group_name||'Virtuel')}</small></td><td>${number.format(t.shares)}</td><td>${journalPrice(t)}${t.side==='edit'?'<small class="table-note">Nouveau PRU</small>':''}</td><td>${t.currency==='USD'?dollars.format(t.shares*t.original_price)+'<small class="table-note">'+money.format(t.shares*t.price)+'</small>':money.format(t.shares*t.price)}${t.side==='edit'?'<small class="table-note">Coût corrigé, sans flux</small>':''}</td></tr>`).join(''):'<tr><td colspan="6" class="empty-paper">Vos opérations simulées et corrections apparaîtront ici.</td></tr>';
   const nav=$('#virtualTradePages');nav.innerHTML=pages>1?`<button type="button" data-page="${Math.max(1,historyPage-1)}" ${historyPage===1?'disabled':''}>←</button>${Array.from({length:pages},(_,i)=>i+1).filter(p=>p===1||p===pages||Math.abs(p-historyPage)<=1).map((p,i,a)=>`${i&&p-a[i-1]>1?'<span>…</span>':''}<button type="button" data-page="${p}" class="${p===historyPage?'active':''}" ${p===historyPage?'aria-current="page"':''}>${p}</button>`).join('')}<button type="button" data-page="${Math.min(pages,historyPage+1)}" ${historyPage===pages?'disabled':''}>→</button>`:'';
@@ -349,6 +388,17 @@ if($('#createForm')) {
     updateTradePreview();if(usd)action($('#fxButton'),loadTradeFx);
   });
 }
+
+if($('#cashForm')) {
+  for(const selector of ['#closeCash','#cancelCash']) $(selector).addEventListener('click',()=>cashDialog.close());
+  $('#cashForm').addEventListener('submit',event=>{event.preventDefault();action($('#cashForm').querySelector('button[type="submit"]'),async()=>{
+    try {
+      await api('/api/virtual/cash',{currency:editingCurrency,amount:$('#cashForm').elements.amount.value});
+      cashDialog.close();await load();message('Liquidités mises à jour.');
+    } catch(error) { if(cashDialog.open)$('#cashError').textContent=error.message;else message(error.message,true); }
+  });});
+}
+if($('#viewTabs')) mountTabs($('#viewTabs'),{initial:'value'});
 
 async function boot() {
   try {

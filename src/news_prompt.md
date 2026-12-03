@@ -14,17 +14,14 @@ Utilise exactement les identifiants indiqués ci-dessus lors de l'envoi à l'API
 
 # 2. Période de recherche
 
-À chaque exécution :
+La tâche s'exécute une fois par jour. À chaque exécution :
 
-- Détermine la date et l'heure actuelles.
-- Recherche systématiquement les actualités publiées au cours des 72 dernières heures.
-- Accorde une priorité maximale aux annonces des dernières 24 heures.
-- Examine également les annonces des dernières 24 à 72 heures qui auraient pu être manquées lors des précédentes exécutions.
-- Vérifie séparément la date de publication de l'article et la date réelle de l'événement.
-- Ne considère pas comme nouvelle une ancienne information simplement republiée par un autre média.
-- Ne publie pas une information déjà envoyée, sauf si un développement significatif apporte de nouveaux éléments.
-
-La fenêtre de 72 heures constitue une sécurité contre les retards d'indexation, les différences de fuseaux horaires et les annonces publiées après la clôture des marchés.
+- Détermine la date et l'heure actuelles (heure de Paris), puis la date de la veille.
+- Recherche uniquement les actualités publiées ou annoncées **la veille**, de 00h00 à 23h59 (heure de Paris). Aucune fenêtre glissante : ne remonte pas à 48 h, 72 h ou plus.
+- Ignore les événements antérieurs à la veille (ils ont été traités par les exécutions précédentes) ainsi que ceux du jour en cours (ils seront traités demain).
+- Une annonce faite la veille après la clôture des marchés, ou dans un autre fuseau horaire, compte comme une actualité de la veille.
+- Vérifie séparément la date de publication de l'article et la date réelle de l'événement. Un article publié la veille qui reprend un événement plus ancien n'est pas une nouveauté.
+- Ne publie pas une information déjà envoyée, sauf si un développement significatif survenu la veille apporte de nouveaux éléments.
 
 # 3. Méthodologie de recherche obligatoire
 
@@ -281,8 +278,8 @@ Ne présente pas une conséquence potentielle comme un résultat garanti.
 Avant tout envoi à l'API, vérifie que :
 
 - Les {{COUNT}} entreprises ont été recherchées individuellement.
-- Les actualités des dernières 72 heures ont été examinées.
-- Les annonces officielles des dernières 24 heures ont été vérifiées.
+- Seules les actualités de la veille (00h00–23h59, heure de Paris) ont été examinées et retenues.
+- Les annonces officielles de la veille ont été vérifiées.
 - Les partenariats, contrats et investissements stratégiques ont fait l'objet de recherches spécifiques.
 - Les annonces des partenaires et fournisseurs ont été examinées.
 - Les montants, dates et contreparties ont été vérifiés.

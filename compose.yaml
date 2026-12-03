@@ -4,6 +4,8 @@ services:
       context: .
     container_name: freenary
     restart: unless-stopped
+    environment:
+      FINNHUB_API_KEY: ${FINNHUB_API_KEY:-}
     ports:
       - "127.0.0.1:4173:4173"
     volumes:

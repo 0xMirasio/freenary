@@ -25,7 +25,8 @@ class CurrencyTests(unittest.TestCase):
         self.assertEqual(p['positions'][0]['pru'],100)
         self.paper.trade(2,{'identifier':'TEST','side':'sell','shares':1,'price':200,'currency':'USD','fxRate':.8})
         p=self.paper.portfolio(2)
-        self.assertEqual(p['account']['cash'],860)
+        self.assertEqual(p['account']['cash'],700)
+        self.assertEqual(p['account']['cash_usd'],200)  # a dollar sale stays in dollar liquidity
         self.assertEqual(p['positions'][0]['cost'],200)
         self.assertEqual(p['trades'][0]['price'],160)
 
@@ -53,3 +54,28 @@ class CurrencyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 server.paper_fx('USD')
         self.assertEqual(server.paper_fx('EUR')['rate'],1)
+
+
+class LiquidityTests(unittest.TestCase):
+    setUp = test_paper.PaperTests.setUp
+
+    def test_dollar_proceeds_fund_dollar_purchases_then_euros_and_count_in_value(self):
+        self.paper.create(2,1000)
+        self.paper.trade(2,{'identifier':'TEST','side':'buy','shares':1,'price':100,'currency':'USD','fxRate':.9})
+        self.paper.trade(2,{'identifier':'TEST','side':'sell','shares':1,'price':100,'currency':'USD','fxRate':.9})
+        p=self.paper.portfolio(2)
+        self.assertEqual((p['account']['cash'],p['account']['cash_usd']),(910,100))
+        self.assertAlmostEqual(p['value'],910+100*.9)  # sold money is still part of the portfolio value
+        self.paper.trade(2,{'identifier':'OTHER','side':'buy','shares':1,'price':150,'currency':'USD','fxRate':.9})
+        p=self.paper.portfolio(2)
+        self.assertEqual(p['account']['cash_usd'],0)
+        self.assertAlmostEqual(p['account']['cash'],910-50*.9)
+
+    def test_user_can_correct_each_liquidity_balance(self):
+        self.paper.create(2,1000)
+        self.paper.set_cash(2,{'currency':'USD','amount':'12,5'})
+        self.paper.set_cash(2,{'currency':'EUR','amount':0})
+        account=self.paper.portfolio(2)['account']
+        self.assertEqual((account['cash'],account['cash_usd']),(0,12.5))
+        for bad in ({'currency':'GBP','amount':1},{'currency':'EUR','amount':-1},{'currency':'EUR','amount':'x'}):
+            with self.assertRaises(ValueError): self.paper.set_cash(2,bad)

@@ -1,17 +1,16 @@
 import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261202-shared-performance';
-import { createPositionTable } from '/positions.js?v=20261202-workspace';
+import { createPositionTable } from '/positions.js?v=20261203-views';
 import { nativePriceOnlyMarkup } from '/quotes.js?v=20261202-shared-performance';
 import { renderPerformanceSummary } from '/stats.js?v=20261202-operation-history-v1';
+import { aggregate, compactEuro, mountAllocation } from '/allocation.js?v=20261203-views';
+import { mountTabs } from '/tabs.js?v=20261203-views';
 const euro = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 const operationEuros = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), {style:'currency',currency:'EUR',maximumFractionDigits:4});
 const operationNumber = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), {maximumFractionDigits:8});
 const dollars = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { style: 'currency', currency: 'USD', currencyDisplay:'code', maximumFractionDigits: 2 });
 const decimal = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { maximumFractionDigits: 2 });
-const compact = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { notation: 'compact', maximumFractionDigits: 1 });
-const colors = ['#839ef6','#e78acb','#eaa65b','#aa8cf2','#5fc4a5','#e56c66','#78b9d2','#d4bd5d'];
 let portfolio;
 let currentUser;
-const allocationSelection = { group: null, sector: null };
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -21,53 +20,28 @@ const signedEuro = value => Number.isFinite(value) ? `${value >= 0 ? '+' : '−'
 const money = value => Number.isFinite(value) ? euro.format(value) : '—';
 const assetIcon = asset => asset.isCash?'<span class="asset-icon fallback-icon">€</span>':`<img class="asset-icon" src="${asset.icon}" alt="" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span class="asset-icon fallback-icon" hidden>${escapeHtml((asset.symbol ? asset.symbol.slice(0,2) : '')||'•')}</span>`;
 
-function aggregate(items, key) {
-  const map = new Map();
-  items.filter(item => Number.isFinite(item.value)).forEach(item => map.set(item[key], (map.get(item[key]) || 0) + item.value));
-  return [...map.entries()].map(([name, value]) => ({ name, value })).sort((a,b) => b.value-a.value);
-}
-
-function donut(element, items, total, kind) {
-  const center=element.firstElementChild;
-  if (!items.length || !total) { element.style.background='var(--s3)'; center.innerHTML='<strong>—</strong><span>Aucune donnée</span>'; element.onclick=null; return; }
-  let cursor = 0;
-  const slices = items.map((item, i) => {
-    const start = cursor; cursor += item.value / total * 100;
-    return `${colors[i % colors.length]} ${start}% ${cursor}%`;
-  });
-  element.style.background = `conic-gradient(${slices.join(',')})`;
-  const selected=items.find(item=>item.name===allocationSelection[kind]);
-  center.innerHTML=selected?`<strong>${decimal.format(selected.value/total*100)} %</strong><span title="${escapeHtml(selected.name)}">${escapeHtml(selected.name)}</span>`:`<strong>${kind==='group'?compact.format(total)+' €':items.length}</strong><span>${kind==='group'?'Total':'secteurs'}</span>`;
-  element.setAttribute('aria-label', selected?`${selected.name}, ${decimal.format(selected.value/total*100)} %`:'Cliquer sur une couleur pour afficher son détail');
-  element.onclick=event=>{const rect=element.getBoundingClientRect(),x=event.clientX-(rect.left+rect.width/2),y=event.clientY-(rect.top+rect.height/2);let angle=(Math.atan2(y,x)*180/Math.PI+90+360)%360,cumulative=0;const index=items.findIndex(item=>{cumulative+=item.value/total*360;return angle<=cumulative});allocationSelection[kind]=items[Math.max(0,index)].name;renderAllocation(kind,items,total)};
-}
-
-function renderLegend(element, items, total, kind) {
-  element.innerHTML = items.length?items.map((item, i) => `<button type="button" class="legend-row${allocationSelection[kind]===item.name?' selected':''}" data-name="${escapeHtml(item.name)}"><i class="legend-dot" style="background:${colors[i%colors.length]}"></i><span class="legend-name">${escapeHtml(item.name)}</span><span class="legend-value"><strong>${euro.format(item.value)}</strong><span>${decimal.format(item.value/total*100)} %</span></span></button>`).join(''):'<span class="muted">Aucune donnée à répartir.</span>';
-  element.querySelectorAll('.legend-row').forEach(row=>row.addEventListener('click',()=>{allocationSelection[kind]=row.dataset.name;renderAllocation(kind,items,total)}));
-}
-
-function renderAllocation(kind,items,total) {
-  const prefix=kind==='group'?'group':'sector';
-  donut($(`#${prefix}Donut`),items,total,kind);
-  renderLegend($(`#${prefix}Legend`),items,total,kind);
-}
+const allocations = {
+  group: mountAllocation({ donut: $('#groupDonut'), legend: $('#groupLegend'), idle: (items, total) => ({ value: compactEuro(total), label: 'Total' }) }),
+  sector: mountAllocation({ donut: $('#sectorDonut'), legend: $('#sectorLegend'), idle: items => ({ value: String(items.length), label: 'secteurs' }) }),
+  asset: mountAllocation({ donut: $('#assetDonut'), legend: $('#assetLegend'), idle: items => ({ value: String(items.length), label: 'lignes' }) })
+};
 
 const performance = mountPortfolioPerformance($('#portfolioPerformance'));
 
 const positionsTable = createPositionTable({
   table:$('#positionsTable'),body:$('#assetRows'),search:$('#searchInput'),groupButton:$('#groupToggle'),variationSelect:$('#variationSelect'),
   actions:asset=>asset.isCash
-    ?`<button type="button" class="soft-button real-remove-cash" data-index="${asset.originalIndex}">Supprimer</button>`
+    ?`<div class="position-row-actions"><button type="button" class="soft-button real-edit-cash" data-index="${asset.originalIndex}">Modifier</button><button type="button" class="soft-button real-remove-cash" data-index="${asset.originalIndex}">Supprimer</button></div>`
     :`<div class="position-row-actions">
     <button type="button" class="soft-button real-edit-position" data-index="${asset.originalIndex}">Modifier</button>
     <button type="button" class="soft-button real-sell-position" data-index="${asset.originalIndex}">Vendre</button>
   </div>`,
   onAction:event=>{
-    const button=event.target.closest('.real-edit-position,.real-sell-position,.real-remove-cash');
+    const button=event.target.closest('.real-edit-position,.real-sell-position,.real-remove-cash,.real-edit-cash');
     if (!button) return;
     const asset=portfolio.assets[Number(button.dataset.index)];
     if (button.classList.contains('real-remove-cash')) removeRealCash(asset, button);
+    else if (button.classList.contains('real-edit-cash')) openCashDialog(asset);
     else if (button.classList.contains('real-edit-position')) openRealEdit(asset);
     else openRealSell(asset);
   },
@@ -76,7 +50,7 @@ const positionsTable = createPositionTable({
 function renderAssets() { positionsTable.update(portfolio.assets.map((asset,index)=>({...asset,originalIndex:index})),portfolio.value); }
 
 async function removeRealCash(asset, button) {
-  const amount = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), {style:'currency', currency:'EUR'}).format(asset.shares);
+  const amount = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), {style:'currency', currency:asset.currency||'EUR'}).format(asset.shares);
   if (!window.confirm(`Supprimer la ligne de liquidités de ${amount} dans « ${asset.group} » ?`)) return;
   button.disabled = true;
   try {
@@ -95,6 +69,36 @@ async function removeRealCash(asset, button) {
   } finally { button.disabled = false; }
 }
 
+const cashDialog=$('#cashDialog'),cashForm=$('#cashForm');
+let editingCash=null;
+function openCashDialog(asset) {
+  editingCash=asset;
+  const code=asset.currency||'EUR';
+  $('#cashTitle').textContent=`Liquidités ${code} · ${asset.group}`;
+  $('#cashLabel').textContent=`Montant disponible (${code==='USD'?'USD $':'EUR €'})`;
+  cashForm.elements.amount.value=asset.shares;
+  $('#cashError').textContent='';
+  cashDialog.showModal();
+  cashForm.elements.amount.select();
+}
+for (const selector of ['#closeCash','#cancelCash']) $(selector).addEventListener('click',()=>cashDialog.close());
+cashForm.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const button=cashForm.querySelector('button[type="submit"]');
+  button.disabled=true;
+  try {
+    const response=await fetch('/api/portfolio/cash/set',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({group:editingCash.group,currency:editingCash.currency||'EUR',amount:cashForm.elements.amount.value})});
+    if (response.status===401) return location.replace('/auth.html');
+    const result=await response.json();
+    if (!response.ok) throw new Error(result.error||'Mise à jour impossible.');
+    portfolio=result;
+    cashDialog.close();
+    render();
+    toast('Liquidités mises à jour');
+  } catch(error) {
+    $('#cashError').textContent=error.message;
+  } finally { button.disabled=false; }
+});
 
 const pageSize=50;
 let realHistoryPage=1, realSellPosition=null, realQuoteName='', realQuoteTimer;
@@ -207,7 +211,7 @@ editForm.addEventListener('submit',async event=>{
 
 function renderRealTradePreview(){const form=$('#realTradeForm'),usd=form.elements.currency.value==='USD',price=Number(form.elements.price.value),shares=Number(form.elements.shares.value),rate=usd?Number(form.elements.fxRate.value):1;$('#realTradeTotal').textContent=price>0&&shares>0&&rate>0?`Montant estimé : ${usd?new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'),{style:'currency',currency:'USD',maximumFractionDigits:2}).format(price*shares)+' ≈ ':''}${operationEuros.format(price*shares*rate)}`:'';}
 async function lookupRealQuote(){const identifier=$('#realTradeForm').elements.identifier.value.trim();if(!identifier)return;try{const quote=await api('/api/virtual/quote?identifier='+encodeURIComponent(identifier));if($('#realTradeForm').elements.identifier.value.trim()!==identifier)return;realQuoteName=quote.name;const form=$('#realTradeForm'),usd=quote.currency==='USD';form.elements.currency.value=usd?'USD':'EUR';form.elements.price.value=usd||quote.currency==='EUR'?quote.originalPrice:quote.priceEur;form.elements.fxRate.value=usd?quote.fxRate:'';form.elements.fxRate.disabled=!usd;form.elements.fxRate.required=usd;$('#realFxFields').hidden=!usd;$('#realPriceLabel').textContent=`Prix d’achat par action (${usd?'USD $':'EUR €'})`;$('#realQuoteStatus').textContent=`${quote.name} · ${quote.identifier} · ${quote.currency} ${quote.originalPrice}`;renderRealTradePreview();}catch(error){$('#realQuoteStatus').textContent=error.message;}}
-function openRealSell(asset){realSellPosition=asset;const form=$('#realSellForm');$('#realSellTitle').textContent=`${asset.name} · ${asset.group}`;$('#realSellInfo').textContent=`Disponible : ${decimal.format(asset.shares)} actions. Le produit de la vente sera ajouté au journal.`;form.reset();form.elements.mode.value='all';form.elements.currency.value=asset.currency==='USD'?'USD':'EUR';form.elements.fxRate.value=asset.currency==='USD'?(asset.fx||''):'';form.elements.fxRate.disabled=asset.currency!=='USD';form.elements.fxRate.required=asset.currency==='USD';$('#realSellFxFields').hidden=asset.currency!=='USD';$('#realSellPriceLabel').textContent=`Prix de vente par action (${asset.currency==='USD'?'USD $':'EUR €'})`;$('#realSellSharesField').hidden=true;form.elements.shares.disabled=true;form.elements.shares.max=asset.shares;$('#realSellError').textContent='';$('#realSellPreview').textContent='';$('#realSellDialog').showModal();}
+function openRealSell(asset){realSellPosition=asset;const form=$('#realSellForm');$('#realSellTitle').textContent=`${asset.name} · ${asset.group}`;$('#realSellInfo').textContent=`Disponible : ${decimal.format(asset.shares)} actions. Le produit de la vente sera ajouté aux liquidités de l’enveloppe (modifiables ensuite sur la ligne Liquidités).`;form.reset();form.elements.mode.value='all';form.elements.currency.value=asset.currency==='USD'?'USD':'EUR';form.elements.fxRate.value=asset.currency==='USD'?(asset.fx||''):'';form.elements.fxRate.disabled=asset.currency!=='USD';form.elements.fxRate.required=asset.currency==='USD';$('#realSellFxFields').hidden=asset.currency!=='USD';$('#realSellPriceLabel').textContent=`Prix de vente par action (${asset.currency==='USD'?'USD $':'EUR €'})`;$('#realSellSharesField').hidden=true;form.elements.shares.disabled=true;form.elements.shares.max=asset.shares;$('#realSellError').textContent='';$('#realSellPreview').textContent='';$('#realSellDialog').showModal();}
 function realSellPreview(){if(!realSellPosition)return;const form=$('#realSellForm'),qty=form.elements.mode.value==='all'?realSellPosition.shares:Number(form.elements.shares.value),price=Number(form.elements.price.value),rate=form.elements.currency.value==='USD'?Number(form.elements.fxRate.value):1;$('#realSellPreview').textContent=qty>0&&qty<=realSellPosition.shares&&form.elements.price.value!==''&&rate>0?`Produit estimé : ${operationEuros.format(qty*price*rate)}`:'';}
 
 function renderDividends() {
@@ -246,8 +250,9 @@ function render() {
   $('#sourceName').textContent=`Source CSV · ${portfolio.sourceName}`;
   $('#showIssues').hidden=!portfolio.issues.length;
   $('#showIssues').textContent=`${portfolio.issues.length} actif${portfolio.issues.length>1?'s':''} à vérifier`;
-  const groups=aggregate(portfolio.assets,'group'); renderAllocation('group',groups,portfolio.value);
-  const sectors=aggregate(portfolio.assets,'sector'); renderAllocation('sector',sectors,portfolio.value);
+  allocations.group.update(aggregate(portfolio.assets,'group'),portfolio.value);
+  allocations.sector.update(aggregate(portfolio.assets,'sector'),portfolio.value);
+  allocations.asset.update(aggregate(portfolio.assets,'id',(id,asset)=>asset.isCash?asset.name:asset.name||id),portfolio.value);
   renderAssets(); renderDividends(); renderDialog(); renderPerformanceSummary(portfolio.assets, $('#performanceSummary')); renderRealHistory();
   const live=portfolio.liveCount>0; $('#syncBadge').classList.toggle('offline',!live); $('#syncBadge').innerHTML=`<i></i> ${live?`${portfolio.liveCount}/${portfolio.trackedCount} cours en direct`:portfolio.assets.length?'Données CSV':'Portefeuille vide'}`;
 }
@@ -317,5 +322,6 @@ for(const name of ['shares','price','fxRate'])sellForm.elements[name].addEventLi
 sellForm.elements.currency.addEventListener('change',()=>{const usd=sellForm.elements.currency.value==='USD';sellForm.elements.fxRate.value='';sellForm.elements.fxRate.disabled=!usd;sellForm.elements.fxRate.required=usd;$('#realSellFxFields').hidden=!usd;$('#realSellPriceLabel').textContent=`Prix de vente par action (${usd?'USD $':'EUR €'})`;realSellPreview()});
 $('#realSellFxButton').addEventListener('click',async()=>{try{const result=await fetch('/api/virtual/fx?currency=USD').then(r=>r.json());if(!result.rate)throw new Error(result.error||'Taux indisponible');sellForm.elements.fxRate.value=result.rate;realSellPreview()}catch(error){$('#realSellError').textContent=error.message}});
 for(const selector of ['#closeRealSell','#cancelRealSell'])$(selector).addEventListener('click',()=>$('#realSellDialog').close());
-sellForm.addEventListener('submit',async event=>{event.preventDefault();if(!realSellPosition)return;const button=$('#confirmRealSell');button.disabled=true;try{const payload={identifier:realSellPosition.id,group:realSellPosition.group,name:realSellPosition.name,side:'sell',confirmed:true,shares:sellForm.elements.mode.value==='all'?realSellPosition.shares:sellForm.elements.shares.value,price:sellForm.elements.price.value,currency:sellForm.elements.currency.value,fxRate:sellForm.elements.fxRate.value};const response=await fetch('/api/portfolio/trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}),data=await response.json();if(!response.ok)throw new Error(data.error||'Vente impossible');$('#realSellDialog').close();portfolio=data;render();toast('Vente ajoutée au journal')}catch(error){$('#realSellError').textContent=error.message}finally{button.disabled=false}});
+sellForm.addEventListener('submit',async event=>{event.preventDefault();if(!realSellPosition)return;const button=$('#confirmRealSell');button.disabled=true;try{const payload={identifier:realSellPosition.id,group:realSellPosition.group,name:realSellPosition.name,side:'sell',confirmed:true,shares:sellForm.elements.mode.value==='all'?realSellPosition.shares:sellForm.elements.shares.value,price:sellForm.elements.price.value,currency:sellForm.elements.currency.value,fxRate:sellForm.elements.fxRate.value};const response=await fetch('/api/portfolio/trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}),data=await response.json();if(!response.ok)throw new Error(data.error||'Vente impossible');$('#realSellDialog').close();portfolio=data;render();toast('Vente enregistrée · produit ajouté aux liquidités')}catch(error){$('#realSellError').textContent=error.message}finally{button.disabled=false}});
+mountTabs($('#viewTabs'),{initial:'value'});
 boot();setInterval(()=>{if(portfolio)load(true)},30*60_000);

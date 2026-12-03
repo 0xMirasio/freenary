@@ -14,17 +14,14 @@ Use exactly the identifiers listed above when sending to the API, even when they
 
 # 2. Search period
 
-On every run:
+The task runs once a day. On every run:
 
-- Determine the current date and time.
-- Systematically search for news published during the last 72 hours.
-- Give maximum priority to announcements from the last 24 hours.
-- Also review announcements from 24 to 72 hours ago that may have been missed during previous runs.
-- Check the publication date of the article and the actual date of the event separately.
-- Do not treat old information that another outlet merely republished as new.
-- Do not publish information that has already been sent, unless a significant development brings new elements.
-
-The 72-hour window is a safeguard against indexing delays, time-zone differences and announcements published after market close.
+- Determine the current date and time (Paris time), then the date of the previous day.
+- Search only for news published or announced **yesterday**, from 00:00 to 23:59 (Paris time). No rolling window: do not go back 48 h, 72 h or more.
+- Ignore events from before yesterday (earlier runs handled them) and events from the current day (tomorrow's run will handle them).
+- An announcement made yesterday after market close, or in another time zone, counts as yesterday's news.
+- Check the publication date of the article and the actual date of the event separately. An article published yesterday that merely recaps an older event is not new.
+- Do not publish information that has already been sent, unless a significant development that happened yesterday brings new elements.
 
 # 3. Mandatory research method
 
@@ -281,8 +278,8 @@ Do not present a potential consequence as a guaranteed outcome.
 Before any sending to the API, check that:
 
 - The {{COUNT}} companies were searched individually.
-- News from the last 72 hours was reviewed.
-- Official announcements from the last 24 hours were checked.
+- Only yesterday's news (00:00–23:59, Paris time) was reviewed and retained.
+- Official announcements from yesterday were checked.
 - Partnerships, contracts and strategic investments were specifically researched.
 - Announcements from partners and suppliers were reviewed.
 - Amounts, dates and counterparties were verified.

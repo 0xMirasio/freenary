@@ -8,6 +8,7 @@ import io
 import json
 import math
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -21,7 +22,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
 from account import SCHEMA as ACCOUNT_SCHEMA, AccountService, migrate as migrate_account
 from news import SCHEMA as NEWS_SCHEMA, NewsService, migrate as migrate_news
-from paper import PAPER_SCHEMA, PaperService, compare_series, identifier_value, positive_number, migrate_paper
+from paper import CASH_CURRENCIES, CASH_IDS, PAPER_SCHEMA, PaperService, compare_series, identifier_value, positive_number, migrate_paper
 from trading import SCHEMA as TRADING_SCHEMA, TradingService
 from trading_workspace import SCHEMA as WORKSPACE_SCHEMA, TradingWorkspace
 from variations import market_variations, pack_market_history
@@ -43,6 +44,7 @@ CACHE = {}
 CACHE_LOCK = threading.Lock()
 HISTORY_LOCKS = {}
 RESOLUTION_CACHE = {}
+FINNHUB_KEY = os.environ.get("FINNHUB_API_KEY", "").strip()
 ALPHA_VANTAGE_KEY = os.environ.get("ALPHA_VANTAGE_API_KEY", "").strip()
 YAHOO_JAR = http.cookiejar.CookieJar()
 YAHOO_OPENER = build_opener(HTTPCookieProcessor(YAHOO_JAR))
@@ -248,7 +250,7 @@ def parse_csv_text(text):
                 raise ValueError
         except ValueError:
             errors.append(f"ligne {index}: quantité invalide ({row['shares'] or 'vide'})")
-        if row["identifier"] != "LIQUIDITY_EURO" and not row["pru"]:
+        if row["identifier"] not in CASH_CURRENCIES and not row["pru"]:
             errors.append(f"ligne {index}: PRU manquant")
         ratio, payout = row["dividends_ratio"], row["dividends_payout_per_share"]
         if bool(ratio) != bool(payout):
@@ -340,8 +342,9 @@ def infer_sector(name, supplied=""):
 
 def resolve_asset(row):
     identifier = row["identifier"]
-    if identifier == "LIQUIDITY_EURO":
-        return {"symbol": "EUR", "name": "Liquidités", "sector": "Liquidités"}
+    if identifier in CASH_CURRENCIES:
+        currency = CASH_CURRENCIES[identifier]
+        return {"symbol": currency, "name": f"Liquidités ({currency})" if currency != "EUR" else "Liquidités", "sector": "Liquidités"}
     if row["symbol"] and row["name"]:
         return {"symbol": row["symbol"], "name": row["name"], "sector": infer_sector(row["name"], row["sector"])}
     key = (identifier, row["lei"], row["symbol"])
@@ -373,12 +376,14 @@ def fetch_asset_market(args):
     resolved = resolve_asset(row)
     fallback, fallback_currency = parse_money(row["current_price"]) if row["current_price"] else (None, parse_money(row["pru"])[1])
     market, issue = None, None
-    if resolved["symbol"] and resolved["symbol"] != "EUR":
+    if row["identifier"] in CASH_CURRENCIES:
+        pass
+    elif resolved["symbol"]:
         try:
             market = chart(resolved["symbol"])
         except Exception as error:
             issue = f"cotation indisponible pour {resolved['symbol']}: {error}"
-    elif row["identifier"] != "LIQUIDITY_EURO":
+    else:
         issue = "symbole de marché ou valeur liquidative publique manquant"
     dividend = future_dividend(row["identifier"], resolved["symbol"], market)
     return {"row": row, "index": index, "resolved": resolved, "market": market,
@@ -440,9 +445,9 @@ def cost_basis_eur(row, pru, currency, rates):
 
 def finish_asset(item, rates):
     row, index, resolved, market = item["row"], item["index"], item["resolved"], item["market"]
-    is_cash = row["identifier"] == "LIQUIDITY_EURO"
+    is_cash = row["identifier"] in CASH_CURRENCIES
     meta = (market or {}).get("meta") or {}
-    currency = "EUR" if is_cash else meta.get("currency") or item["fallbackCurrency"]
+    currency = CASH_CURRENCIES[row["identifier"]] if is_cash else meta.get("currency") or item["fallbackCurrency"]
     market_price = meta.get("regularMarketPrice")
     price = 1.0 if is_cash else float(market_price) if market_price is not None else item["fallback"]
     shares = float(row["shares"].replace(",", "."))
@@ -453,8 +458,8 @@ def finish_asset(item, rates):
     pru_usd = None if pru_eur is None else pru_eur / usd_rate
     price_eur = price * rate if price is not None else None
     price_usd = price_eur / usd_rate if price_eur is not None else None
-    cost = shares if is_cash else shares * pru_eur
     value = shares * price * rate if price is not None else None
+    cost = value if is_cash else shares * pru_eur
     total_return = value - cost if value is not None else None
     total_return_percent = total_return / cost * 100 if total_return is not None and cost else None
     events = (((market or {}).get("events") or {}).get("dividends") or {}).values()
@@ -550,7 +555,7 @@ def portfolio_csv_export(user_id):
         active = []
         for record in records:
             row = clean_row(record)
-            if row["identifier"] == "LIQUIDITY_EURO" or float(row["shares"].replace(",", ".")) > 0:
+            if row["identifier"] in CASH_CURRENCIES or float(row["shares"].replace(",", ".")) > 0:
                 active.append(record)
         return serialize_portfolio_csv(fields, active, dialect)
 
@@ -567,7 +572,7 @@ def remove_real_cash(user_id, data):
         fields, records, dialect = portfolio_csv_records(source.read_text(encoding="utf-8-sig"))
         for index, record in enumerate(records):
             row = clean_row(record)
-            if (row["identifier"] == "LIQUIDITY_EURO" and row["group"] == group
+            if (row["identifier"] in CASH_CURRENCIES and row["group"] == group
                     and float(row["shares"].replace(",", ".")) == amount):
                 del records[index]
                 break
@@ -584,9 +589,64 @@ def remove_real_cash(user_id, data):
             CACHE.pop(str(source), None)
 
 
+def cash_columns(fieldnames):
+    def column(*names):
+        return next((key for key in fieldnames if key.lower().strip() in names), None)
+    return (column("isin", "indicatif", "identifier"), column("groups_name", "group_name", "group"),
+            column("total_share", "share", "shares"), column("name"), column("pru"))
+
+
+def change_cash_row(fieldnames, records, cash_id, group, amount, add=False):
+    """Credit (add) or overwrite the liquidity line of one envelope; a zero balance removes the line."""
+    id_key, group_key, shares_key, name_key, pru_key = cash_columns(fieldnames)
+    if not (id_key and group_key and shares_key):
+        raise ValueError("Le CSV ne permet pas d’enregistrer des liquidités.")
+    lines = [record for record in records
+             if str(record.get(id_key) or "").strip().upper() == cash_id and str(record.get(group_key) or "").strip() == group]
+    current = sum(float(str(line.get(shares_key) or "0").replace(",", ".") or 0) for line in lines)
+    total = current + amount if add else amount
+    for extra in lines[1:]:
+        records.remove(extra)
+    if lines and total <= 1e-9:
+        records.remove(lines[0])
+    elif lines:
+        lines[0][shares_key] = format(total, ".10f").rstrip("0").rstrip(".")
+    elif total > 1e-9:
+        target = {key: "" for key in fieldnames}
+        target.update({id_key: cash_id, group_key: group, shares_key: format(total, ".10f").rstrip("0").rstrip(".")})
+        if name_key:
+            target[name_key] = "Liquidités"
+        if pru_key:
+            target[pru_key] = "NONE"
+        records.append(target)
+
+
+def set_real_cash(user_id, data):
+    group = str(data.get("group") or "").strip()[:200]
+    currency = data.get("currency", "EUR")
+    if not group or currency not in CASH_IDS:
+        raise ValueError("Indiquez une enveloppe et une devise (EUR ou USD).")
+    amount = positive_number(data.get("amount"), "Montant des liquidités", allow_zero=True)
+    with portfolio_lock(user_id):
+        source = source_for(user_id)
+        source_name = source.name if source else "portfolio.csv"
+        text = source.read_text(encoding="utf-8-sig") if source else EMPTY_PORTFOLIO_CSV
+        fields, records, dialect = portfolio_csv_records(text)
+        change_cash_row(fields, records, CASH_IDS[currency], group, amount)
+        with db_connect() as db:
+            db.execute(
+                "INSERT INTO portfolios(user_id,csv_text,filename,updated_at) VALUES(?,?,?,?) "
+                "ON CONFLICT(user_id) DO UPDATE SET csv_text=excluded.csv_text,updated_at=excluded.updated_at",
+                (user_id, serialize_portfolio_csv(fields, records, dialect), source_name, int(time.time())),
+            )
+        with CACHE_LOCK:
+            if source:
+                CACHE.pop(str(source), None)
+
+
 def real_trade(user_id, data):
     identifier = str(data.get("identifier") or "").strip().upper()
-    if identifier == "LIQUIDITY_EURO" or not identifier or len(identifier) > 40 or not all(c.isascii() and (c.isalnum() or c in ".^=-") for c in identifier):
+    if identifier in CASH_CURRENCIES or not identifier or len(identifier) > 40 or not all(c.isascii() and (c.isalnum() or c in ".^=-") for c in identifier):
         raise ValueError("Indiquez un ticker ou un ISIN valide.")
     group = str(data.get("group") or "").strip()[:200]
     side = data.get("side")
@@ -635,6 +695,8 @@ def real_trade(user_id, data):
                 remaining -= decrement
                 if remaining <= 1e-10: break
             name = norm(matches[0]).get("name") or str(data.get("name") or identifier)
+            # The proceeds stay in the envelope as liquidity, in the currency of the sale.
+            change_cash_row(fieldnames, records, CASH_IDS[currency], group, original_price * shares, add=True)
         else:
             if side == "edit":
                 if current_shares <= 0:
@@ -722,7 +784,7 @@ def _build_portfolio(user_id, force=False):
         cached = CACHE.get(cache_key)
         if not force and cached and cached["mtime"] == mtime and time.time() - cached["at"] < CACHE_SECONDS:
             return cached["value"]
-    rows = [row for row in read_rows(source) if row["identifier"] == "LIQUIDITY_EURO" or float(row["shares"].replace(",", ".")) != 0]
+    rows = [row for row in read_rows(source) if row["identifier"] in CASH_CURRENCIES or float(row["shares"].replace(",", ".")) != 0]
     with ThreadPoolExecutor(max_workers=min(10, max(1, len(rows)))) as pool:
         market_items = list(pool.map(fetch_asset_market, [(row, index) for index, row in enumerate(rows)]))
     currencies = ["USD"]
@@ -819,7 +881,32 @@ def paper_quote(identifier):
         raise ValueError("Cotation indisponible. Vous pouvez saisir un prix de simulation en EUR.")
 
 
-paper_service = PaperService(db_connect, paper_quote)
+def enrich_virtual(data):
+    """Sector and declared dividends of simulated positions, from local data only (no network)."""
+    account = data.get("account") or {}
+    for position in data.get("positions", []):
+        cached = RESOLUTION_CACHE.get((position["identifier"], "", ""))
+        position["sector"] = (cached or {}).get("sector") or infer_sector(position["name"])
+        event = future_dividend(position["identifier"], position.get("quoteSymbol"), None)
+        position["upcomingDividends"] = []
+        if event:
+            currency = event.get("currency") or position.get("quoteCurrency") or "EUR"
+            if currency == "EUR":
+                rate = 1.0
+            elif currency == position.get("quoteCurrency") and position.get("quoteFx"):
+                rate = position["quoteFx"]
+            else:
+                rate = account.get("usd_rate") or 1.0 if currency == "USD" else 1.0
+            position["upcomingDividends"].append({"date": event["date"], "amountPerShare": event["amount"] * rate,
+                                                  "source": event["source"], "sourceUrl": event.get("sourceUrl"), "estimated": False})
+    return data
+
+
+def usd_to_eur_rate():
+    return paper_fx('USD')['rate']
+
+
+paper_service = PaperService(db_connect, paper_quote, usd_to_eur_rate)
 
 def trading_market(symbol, interval, updated_at):
     if interval == "1h":
@@ -837,12 +924,24 @@ def trading_market(symbol, interval, updated_at):
     return result
 
 
+def finnhub_quote(symbol):
+    """Optional real-time last trade for US tickers (free Finnhub key in FINNHUB_API_KEY)."""
+    if not FINNHUB_KEY or not re.fullmatch(r"[A-Z]{1,5}", symbol or ""):
+        return None
+    data = fetch_json("https://finnhub.io/api/v1/quote?symbol=" + quote(symbol) + "&token=" + quote(FINNHUB_KEY))
+    price, stamp = data.get("c"), data.get("t")
+    if isinstance(price, (int, float)) and price > 0 and isinstance(stamp, int) and stamp > 0:
+        return {"price": float(price), "time": stamp}
+    return None
+
+
 trading_service = TradingService(
     db_connect,
     lambda text: parse_csv_text(DEFAULT_CSV.read_text(encoding="utf-8-sig") if text is None else text)[0],
     lambda identifier: resolve_asset(clean_row({"identifier": identifier})).get("symbol") or identifier,
     trading_market,
     lambda identifier, symbol: ensure_icon(identifier, symbol, ICON_DOMAINS.get(identifier, "")),
+    finnhub_quote if FINNHUB_KEY else None,
 )
 
 
@@ -920,7 +1019,7 @@ def prepare_paper_import(text):
                 raise ValueError('quantité ou PRU invalide')
             if len(row['group']) > 200:
                 raise ValueError('nom d’enveloppe trop long')
-            if row['identifier'] != 'LIQUIDITY_EURO':
+            if row['identifier'] not in CASH_CURRENCIES:
                 identifier_value(row['identifier'])
             if row['current_price']:
                 value = parse_money(row['current_price'])[0]
@@ -940,7 +1039,7 @@ def prepare_paper_import(text):
     for item in items:
         asset = finish_asset(item,rates)
         if asset['isCash']:
-            cash += asset['shares']
+            cash += asset['value'] or 0
             continue
         if not asset['shares']:
             continue
@@ -1076,7 +1175,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(200, news_service.create_token(uid, data.get("name")))
         if action == "prompt":
             return self.send_json(200, {"prompt": news_service.prompt(uid, data.get("tokenId"), data.get("identifiers"),
-                                                                      str(data.get("interval", "6h")), self.base_url(), data.get("lang") if isinstance(data.get("lang"), str) else "fr")})
+                                                                      data.get("time"), self.base_url(), data.get("lang") if isinstance(data.get("lang"), str) else "fr")})
         if action in {"delete-token", "delete-article"}:
             target = data.get("id")
             if not isinstance(target, int) or isinstance(target, bool):
@@ -1129,7 +1228,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json(200, {key:value for key,value in quote_data.items() if key!='marketHistory'})
                 virtual = paper_service.portfolio(user["id"], force)
                 if parsed.path == "/api/virtual":
-                    return self.send_json(200, virtual)
+                    return self.send_json(200, enrich_virtual(virtual))
                 real = build_portfolio(user["id"], force)
                 series = compare_series(real["series"], virtual["series"])
                 return self.send_json(200, {"real": real, "virtual": virtual, "series": series})
@@ -1214,6 +1313,15 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ValueError("Données invalides.")
                 remove_real_cash(user["id"], data)
                 return self.send_json(200, build_portfolio(user["id"], True))
+            if parsed.path == "/api/portfolio/cash/set":
+                user = self.require_user()
+                if not user:
+                    return
+                data = self.json_body()
+                if not isinstance(data, dict):
+                    raise ValueError("Données invalides.")
+                set_real_cash(user["id"], data)
+                return self.send_json(200, build_portfolio(user["id"], True))
             if parsed.path in {"/api/portfolio/trade", "/api/portfolio/position/edit"}:
                 user = self.require_user()
                 if not user:
@@ -1227,7 +1335,7 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ValueError("Indiquez un achat ou une vente.")
                 real_trade(user["id"], data)
                 return self.send_json(200, build_portfolio(user["id"], True))
-            if parsed.path in {"/api/virtual/reset-graph", "/api/virtual/reset-simulation", "/api/virtual/position/edit", "/api/virtual/position/sell"}:
+            if parsed.path in {"/api/virtual/reset-graph", "/api/virtual/reset-simulation", "/api/virtual/position/edit", "/api/virtual/position/sell", "/api/virtual/cash"}:
                 user = self.require_user()
                 if not user:
                     return
@@ -1242,6 +1350,8 @@ class Handler(SimpleHTTPRequestHandler):
                     paper_service.reset_graph(user['id'])
                 elif parsed.path == "/api/virtual/position/edit":
                     paper_service.edit_position(user['id'],data)
+                elif parsed.path == "/api/virtual/cash":
+                    paper_service.set_cash(user['id'],data)
                 else:
                     sell_all=data.get('sellAll',True)
                     if not isinstance(sell_all,bool) or (not sell_all and 'shares' not in data):

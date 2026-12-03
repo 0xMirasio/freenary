@@ -493,7 +493,32 @@ export const EN = {
 "Information manquante :": "Missing information:",
 "Le portefeuille actuel a été conservé.": "The current portfolio was kept.",
 "Pour vous aider": "To help you",
-"Aucun": "None"
+"Aucun": "None",
+"Vues du portefeuille": "Portfolio views",
+"Vues du portefeuille virtuel": "Virtual portfolio views",
+"Vues des actualités": "News views",
+"Valeur totale": "Total value",
+"Ajouter une opération": "Add an operation",
+"Dividendes": "Dividends",
+"Bilan des positions": "Position review",
+"Par secteur": "By sector",
+"Par action": "By stock",
+"POIDS DES LIGNES": "HOLDINGS WEIGHT",
+"lignes": "holdings",
+"Générer tâches planifiées": "Generate scheduled tasks",
+"Heure d’exécution quotidienne (heure de Paris)": "Daily run time (Paris time)",
+"Par défaut 08h00. Chaque exécution ne recherche que les actualités de la veille.": "Default 08:00. Each run only looks for yesterday’s news.",
+"3 · HEURE & PROMPT": "3 · TIME & PROMPT",
+"Lisez les actualités de la veille sur vos valeurs, ou générez le prompt de la tâche planifiée qui alimente ce flux.": "Read yesterday’s news on your holdings, or generate the scheduled-task prompt that feeds this stream.",
+"Ouvrez l’onglet « Générer tâches planifiées » pour alimenter ce flux.": "Open the “Generate scheduled tasks” tab to feed this stream.",
+"LIQUIDITÉS DISPONIBLES": "AVAILABLE LIQUIDITY",
+"Montant disponible": "Available amount",
+"Ajustez le montant réellement disponible, par exemple si le produit d’une vente a été converti ou prélevé. Aucune opération n’est ajoutée au journal.": "Adjust the amount actually available, for example if the proceeds of a sale were converted or withdrawn. No operation is added to the journal.",
+"Ajustez le montant disponible dans cette devise (par exemple si le produit d’une vente en dollars a été converti en euros). Aucune opération n’est ajoutée au journal.": "Adjust the amount available in this currency (for example if the proceeds of a dollar sale were converted to euros). No operation is added to the journal.",
+"Revenus estimés sur 12 mois": "Estimated income over 12 months",
+"Aucun dividende futur déclaré pour vos positions simulées.": "No declared future dividend for your simulated positions.",
+"Liquidités mises à jour": "Liquidity updated",
+"Vente enregistrée · produit ajouté aux liquidités": "Sale recorded · proceeds added to liquidity"
 };
 
 const D = '(.+?)';
