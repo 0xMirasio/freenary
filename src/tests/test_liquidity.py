@@ -72,24 +72,11 @@ class VirtualEnrichmentTests(unittest.TestCase):
         self.assertEqual((second['sector'], second['upcomingDividends']), ('Actions générales', []))
 
 
-class LiveQuoteTests(unittest.TestCase):
-    def bars(self):
-        return [[1000, 10, 11, 9, 10.5, 5, None], [4600, 10.5, 11, 10, 10.8, 5, None]]
-
-    def test_fresher_quote_updates_price_and_the_running_bar(self):
-        bars, meta = self.bars(), {'price': 10.8, 'asOf': 4700}
-        trading.apply_live_quote(bars, meta, {'price': 11.4, 'time': 5000})
-        self.assertEqual((meta['price'], meta['asOf'], bars[-1][4], bars[-1][2]), (11.4, 5000, 11.4, 11.4))
-
-    def test_stale_or_invalid_quotes_are_ignored(self):
-        for quote in (None, {'price': 11, 'time': 4700}, {'price': 0, 'time': 9000}, {'price': 'x', 'time': 9000}, {'price': 11, 'time': 9000.5}):
-            bars, meta = self.bars(), {'price': 10.8, 'asOf': 4700}
-            trading.apply_live_quote(bars, meta, quote)
-            self.assertEqual((meta['price'], bars[-1][4]), (10.8, 10.8))
-
+class MarketRefreshTests(unittest.TestCase):
     def test_market_is_live_when_a_bar_is_recent(self):
-        self.assertTrue(trading.market_is_live(self.bars(), 4600 + 3600))
-        self.assertFalse(trading.market_is_live(self.bars(), 4600 + 3 * 3600))
+        bars = [[1000, 10, 11, 9, 10.5, 5, None], [4600, 10.5, 11, 10, 10.8, 5, None]]
+        self.assertTrue(trading.market_is_live(bars, 4600 + 3600))
+        self.assertFalse(trading.market_is_live(bars, 4600 + 3 * 3600))
         self.assertFalse(trading.market_is_live([], 10))
 
 

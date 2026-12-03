@@ -89,19 +89,6 @@ def market_is_live(bars, now):
     return bool(bars) and now - bars[-1][0] < 2*HOUR
 
 
-def apply_live_quote(bars, meta, quote):
-    """Overlay a fresher last-trade quote (price, unix time) on the latest hourly bar."""
-    if not quote or not isinstance(quote.get("price"), (int, float)) or quote["price"] <= 0 \
-            or not isinstance(quote.get("time"), int) or quote["time"] <= meta["asOf"]:
-        return
-    meta["price"], meta["asOf"] = quote["price"], quote["time"]
-    last = bars[-1]
-    if not last[6] and last[0] <= quote["time"] < last[0] + HOUR:
-        last[4] = quote["price"]
-        last[2] = max(last[2], quote["price"])
-        last[3] = min(last[3], quote["price"])
-
-
 def extract_bars(market, interval):
     meta = market.get("meta") or {}
     if meta.get("dataGranularity") != interval:
@@ -158,9 +145,8 @@ def session_change(bars, metadata):
 
 
 class TradingService:
-    def __init__(self, connect, csv_rows, resolve, fetch_market, refresh_logo=None, live_quote=None):
+    def __init__(self, connect, csv_rows, resolve, fetch_market, refresh_logo=None):
         self.connect = connect
-        self.live_quote = live_quote
         self.csv_rows = csv_rows
         self.resolve = resolve
         self.fetch_market = fetch_market
@@ -271,11 +257,6 @@ class TradingService:
                         oldest = now - 10*366*24*HOUR
                         bars = sorted((bar for bar in combined.values() if bar[0] >= oldest), key=lambda bar: bar[0])
                 if interval == "1h":
-                    if self.live_quote:
-                        try:
-                            apply_live_quote(bars, meta, self.live_quote(meta["symbol"] or symbol))
-                        except Exception as error:
-                            logging.info("Cotation directe %s : %s", identifier, error)
                     meta.update(session_change(bars, meta))
                     meta["extendedQuote"] = extended_quote(bars, meta, now)
                     logo_checked = previous_meta.get("logoChecked", 0)
