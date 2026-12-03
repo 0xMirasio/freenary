@@ -1,24 +1,24 @@
 <!doctype html>
-<html lang="fr"><head><meta charset="UTF-8"><script src="/theme-boot.js"></script><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="theme-color" content="#f5f5f2"><title>Actualités — Freenary</title><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/styles.css?v=20261203-version"><link rel="stylesheet" href="/themes.css?v=20261203-views"><link rel="stylesheet" href="/news.css?v=20261203-views"></head><body class="portfolio-pages" data-page="news"><header class="topbar"><a class="brand" href="/"><span class="brand-mark">F</span><span>freenary</span></a><nav aria-label="Navigation principale"><a href="/">TradingView</a><a href="/index.html">Réel</a><a href="/virtuel.html">Virtuel</a><a href="/comparaison.html">Comparaison</a><a href="/news.html" class="active" aria-current="page">Actualités</a></nav><div class="header-actions"><button class="icon-button" id="refreshButton" aria-label="Actualiser les actualités">↻</button><button class="avatar" id="accountButton" title="Mon compte">—</button></div></header>
+<html lang="fr"><head><meta charset="UTF-8"><script src="/theme-boot.js"></script><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="theme-color" content="#f5f5f2"><title>Actualités — Freenary</title><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/styles.css?v=20261203-fullwidth"><link rel="stylesheet" href="/themes.css?v=20261203-views"><link rel="stylesheet" href="/news.css?v=20261203-fullwidth"></head><body class="portfolio-pages" data-page="news"><header class="topbar"><a class="brand" href="/"><span class="brand-mark">F</span><span>freenary</span></a><nav aria-label="Navigation principale"><a href="/">TradingView</a><a href="/index.html">Réel</a><a href="/virtuel.html">Virtuel</a><a href="/comparaison.html">Comparaison</a><a href="/news.html" class="active" aria-current="page">Actualités</a></nav><div class="header-actions"><button class="icon-button" id="refreshButton" aria-label="Actualiser les actualités">↻</button><button class="avatar" id="accountButton" title="Mon compte">—</button></div></header>
 <main><div id="pageMessage" class="page-message" role="status" hidden></div>
 <section class="page-heading"><div><p class="eyebrow">VEILLE AUTOMATIQUE</p><h1>Actualités de mes valeurs</h1><p class="muted">Lisez les actualités de la veille sur vos valeurs, ou générez le prompt de la tâche planifiée qui alimente ce flux.</p></div></section>
 <nav class="view-tabs" id="viewTabs" aria-label="Vues des actualités"><button type="button" data-tab="feed">Actualités</button><button type="button" data-tab="setup">Générer tâches planifiées</button></nav>
 <section class="news-layout">
 <div data-tab-panel="setup" hidden>
 <article class="card news-setup">
-  <p class="eyebrow">1 · VALEURS À SUIVRE</p>
+<div class="news-col"><p class="eyebrow">1 · VALEURS À SUIVRE</p>
   <h2>Sélection des ISIN</h2>
   <form id="newsAddForm" class="quote-input"><input name="identifier" placeholder="Ajouter un ISIN ou ticker" maxlength="40" aria-label="Ajouter un ISIN"><button type="submit" class="soft-button">Ajouter</button></form>
   <div class="news-select-all"><label><input type="checkbox" id="newsAll"> Tout sélectionner</label><span id="newsCount" class="muted"></span></div>
-  <ul id="newsInstruments" class="news-instruments"></ul>
-  <p class="eyebrow">2 · TOKEN D’ENVOI</p>
+  <ul id="newsInstruments" class="news-instruments"></ul></div>
+<div class="news-col"><p class="eyebrow">2 · TOKEN D’ENVOI</p>
   <h2>Compte d’émission</h2>
   <div class="quote-input"><select id="newsToken" aria-label="Token"></select><button id="newsDeleteToken" type="button" class="soft-button" title="Révoquer ce token">Révoquer</button></div>
   <form id="newsTokenForm" class="quote-input"><input name="name" placeholder="Nom du nouveau token (ex. Claude horaire)" maxlength="60" aria-label="Nom du token"><button type="submit" class="soft-button">Créer</button></form>
   <p class="eyebrow">3 · HEURE & PROMPT</p>
   <label class="news-field">Heure d’exécution quotidienne (heure de Paris)<input id="newsTime" type="time" value="08:00" required></label><p class="form-help">Par défaut 08h00. Chaque exécution ne recherche que les actualités de la veille.</p>
   <button id="newsGenerate" type="button" class="primary-button">Générer le prompt</button>
-  <p id="newsSetupError" class="negative" role="alert"></p>
+  <p id="newsSetupError" class="negative" role="alert"></p></div>
 </article>
 </div>
 <div data-tab-panel="feed">
@@ -31,4 +31,4 @@
 </section>
 </main>
 <dialog id="newsPromptDialog" class="group-dialog position-dialog" aria-labelledby="newsPromptTitle"><div class="dialog-shell"><header><div><p class="eyebrow">TÂCHE PLANIFIÉE</p><h2 id="newsPromptTitle">Prompt à copier</h2><p class="summary-explanation">Collez-le dans une tâche planifiée (Claude, OpenAI…). Il contient votre token : ne le partagez pas.</p></div><button type="button" id="newsPromptClose" class="dialog-close" aria-label="Fermer">×</button></header><textarea id="newsPromptText" class="news-prompt" readonly rows="18" aria-label="Prompt généré"></textarea><div class="position-dialog-actions"><button id="newsPromptCopy" type="button" class="primary-button">Copier le prompt</button></div></div></dialog>
-<script type="module" src="/shell.js?v=20261203-version"></script><script type="module" src="/news.js?v=20261203-views"></script></body></html>
+<script type="module" src="/shell.js?v=20261203-v111"></script><script type="module" src="/news.js?v=20261203-views"></script></body></html>

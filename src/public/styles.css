@@ -132,3 +132,14 @@ table{min-width:1240px}th:nth-last-child(-n+7),td:nth-last-child(-n+7){text-alig
 @media(max-width:700px){.view-tabs{margin-bottom:16px}.view-tabs button{padding:9px 13px;font-size:12px}.allocation-grid{grid-template-columns:1fr}}
 .virtual-gain{display:flex;flex-direction:column;gap:6px;padding:22px 26px;margin-bottom:20px}.virtual-gain>span{font-size:12px;color:var(--muted)}.virtual-gain>strong{font:600 28px Manrope}
 .brand-version{margin-left:8px;padding:2px 7px;border-radius:8px;background:var(--s2);color:var(--muted);font:600 10px DM Sans,sans-serif;letter-spacing:.3px;vertical-align:middle}
+
+/* Use the whole width: centred tab bar, multi-column forms and lists */
+.view-tabs{width:fit-content;max-width:100%;margin-left:auto;margin-right:auto}
+.real-trade-card form{max-width:none}
+[data-tab-panel="operation"] .trade-card form{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px 28px;align-items:start}
+[data-tab-panel="operation"] .trade-card form>p,[data-tab-panel="operation"] .trade-card form>button[type="submit"]{grid-column:1/-1;margin:0}
+[data-tab-panel="operation"] .trade-card form>button[type="submit"]{justify-self:start;min-width:260px}
+.dividend-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));column-gap:48px}
+.dividend-list>p{grid-column:1/-1}
+.virtual-gain{flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:6px 24px}
+@media(max-width:700px){.dividend-list{grid-template-columns:1fr}.view-tabs{width:100%}}
