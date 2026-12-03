@@ -91,6 +91,12 @@ volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.77, bottom: 0.02
 
 const money = (value, currency) => Number.isFinite(value) ? `${decimal.format(value)} ${currency || ''}`.trim() : '—';
 const signedText = value => Number.isFinite(value) ? signed.format(value) : '—';
+const durationText = seconds => {
+  const days = Math.abs(seconds) / 86400, english = document.documentElement.lang === 'en';
+  if (days < 1) return `${Math.max(1, Math.round(days * 24))} h`;
+  const count = Math.round(days);
+  return english ? `${count} day${count > 1 ? 's' : ''}` : `${count} jour${count > 1 ? 's' : ''}`;
+};
 const percentText = value => Number.isFinite(value) ? `${percent.format(value)} %` : '—';
 const direction = value => value > 0 ? 'market-up' : value < 0 ? 'market-down' : '';
 
@@ -530,7 +536,7 @@ class Ruler {
   compute(start, end, short) {
     if (!start || !end || start.price === 0) return null;
     const change = (end.price - start.price) * (short ? -1 : 1);
-    return { start, end, short, change, percent: change / Math.abs(start.price) * 100 };
+    return { start, end, short, change, percent: change / Math.abs(start.price) * 100, duration: durationText(end.time - start.time) };
   }
   result(end = this.points[1] || this.preview) {
     return this.compute(this.points[0], end, $('#marketSide').value === 'short');
@@ -548,7 +554,7 @@ class Ruler {
     if (!measureActive) return;
     const result = this.result(this.points[1] || null);
     node.textContent = result
-      ? `${result.short ? 'Short' : 'Long'} ${percentText(result.percent)} · ${money(result.start.price, data?.currency)} → ${money(result.end.price, data?.currency)} · hors frais`
+      ? `${result.short ? 'Short' : 'Long'} ${percentText(result.percent)} · ${money(result.start.price, data?.currency)} → ${money(result.end.price, data?.currency)} · ${result.duration} · hors frais`
       : this.points.length ? 'Choisissez le niveau de sortie.' : 'Choisissez un niveau d’entrée puis un niveau de sortie.';
   }
   setSaved(saved) {
@@ -582,15 +588,19 @@ class Ruler {
         ctx.beginPath(); ctx.arc(x2, y2, 4, 0, 2 * Math.PI); ctx.fill();
         const label = percentText(result.percent);
         ctx.font = 'bold 24px system-ui, sans-serif';
-        const width = ctx.measureText(label).width + 22;
+        const bigWidth = ctx.measureText(label).width;
+        ctx.font = 'bold 14px system-ui, sans-serif';
+        const width = Math.max(bigWidth, ctx.measureText(result.duration).width) + 22;
         const x = Math.max(3, Math.min(mediaSize.width - width - 3, (x1+x2-width)/2));
-        const y = Math.max(5, Math.min(mediaSize.height - 44, Math.min(y1,y2) - 48));
+        const y = Math.max(5, Math.min(mediaSize.height - 63, Math.min(y1,y2) - 67));
         ctx.beginPath();
-        ctx.roundRect(x, y, width, 39, 7);
+        ctx.roundRect(x, y, width, 58, 7);
         ctx.fill();
         ctx.fillStyle = '#ffffff';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
+        ctx.fillText(result.duration, x + width/2, y + 47);
+        ctx.font = 'bold 24px system-ui, sans-serif';
         ctx.fillText(label, x + width/2, y + 20);
       }
       ctx.fillStyle = color;

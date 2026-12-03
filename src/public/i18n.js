@@ -1,4 +1,4 @@
-import { EN, PATTERNS } from './i18n-en.js?v=20261203-v120';
+import { EN, PATTERNS } from './i18n-en.js?v=20261203-v132';
 
 export const lang = document.documentElement.lang === 'en' ? 'en' : 'fr';
 export const locale = lang === 'en' ? 'en-GB' : 'fr-FR';

@@ -587,3 +587,5 @@ Object.assign(EN, { 'Synchronisation…': 'Syncing…' });
 Object.assign(EN, { 'Synchronisation des données…': 'Syncing data…' });
 
 Object.assign(EN, { 'Secteur': 'Sector', 'Actions générales': 'General equities' });
+
+PATTERNS.push([/^1 jour$/, '1 day'], [/^(\d+) jours$/, '$1 days']);
