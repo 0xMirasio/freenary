@@ -92,17 +92,6 @@ class LiveQuoteTests(unittest.TestCase):
         self.assertFalse(trading.market_is_live(self.bars(), 4600 + 3 * 3600))
         self.assertFalse(trading.market_is_live([], 10))
 
-    def test_finnhub_is_limited_to_us_tickers_and_needs_a_key(self):
-        with patch.object(server, 'FINNHUB_KEY', ''):
-            self.assertIsNone(server.finnhub_quote('AAPL'))
-        with patch.object(server, 'FINNHUB_KEY', 'k'), patch.object(server, 'fetch_json', return_value={'c': 190.5, 't': 1700000000}) as fetch:
-            self.assertIsNone(server.finnhub_quote('AIR.PA'))
-            fetch.assert_not_called()
-            self.assertEqual(server.finnhub_quote('AAPL'), {'price': 190.5, 'time': 1700000000})
-            self.assertIn('symbol=AAPL', fetch.call_args[0][0])
-        with patch.object(server, 'FINNHUB_KEY', 'k'), patch.object(server, 'fetch_json', return_value={'c': 0, 't': 0}):
-            self.assertIsNone(server.finnhub_quote('AAPL'))
-
 
 if __name__ == '__main__':
     unittest.main()

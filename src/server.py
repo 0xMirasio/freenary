@@ -6,6 +6,7 @@ import hmac
 import http.cookiejar
 import io
 import json
+import logging
 import math
 import os
 import re
@@ -28,6 +29,21 @@ from trading_workspace import SCHEMA as WORKSPACE_SCHEMA, TradingWorkspace
 from variations import market_variations, pack_market_history
 
 ROOT = Path(__file__).resolve().parent
+
+
+def load_env_file(path):
+    """Read KEY=VALUE lines of a local .env; real environment variables win (Docker passes them in)."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return
+    for line in lines:
+        key, separator, value = line.strip().partition("=")
+        if separator and key and not key.startswith("#"):
+            os.environ.setdefault(key.strip(), value.strip().strip("'\""))
+
+
+load_env_file(ROOT.parent / ".env")
 PUBLIC = ROOT / "public"
 DATA = ROOT.parent / "data"
 DEFAULT_CSV = DATA / "demo.csv"
@@ -44,7 +60,11 @@ CACHE = {}
 CACHE_LOCK = threading.Lock()
 HISTORY_LOCKS = {}
 RESOLUTION_CACHE = {}
-FINNHUB_KEY = os.environ.get("FINNHUB_API_KEY", "").strip()
+ALPACA_KEY_ID = os.environ.get("ALPACA_API_KEY_ID", "").strip()
+ALPACA_SECRET = os.environ.get("ALPACA_API_SECRET_KEY", "").strip()
+US_SYMBOL = re.compile(r"[A-Z]{1,5}(-[A-Z])?")  # Yahoo writes class shares with a hyphen; dotted suffixes are foreign venues
+LIVE_CACHE = {}
+LIVE_CACHE_LOCK = threading.Lock()
 ALPHA_VANTAGE_KEY = os.environ.get("ALPHA_VANTAGE_API_KEY", "").strip()
 YAHOO_JAR = http.cookiejar.CookieJar()
 YAHOO_OPENER = build_opener(HTTPCookieProcessor(YAHOO_JAR))
@@ -130,8 +150,8 @@ def password_digest(password, salt):
     return hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 310_000)
 
 
-def fetch_json(url):
-    request = Request(url, headers={"User-Agent": "Mozilla/5.0 Freenary/2.0", "Accept": "application/json"})
+def fetch_json(url, headers=None):
+    request = Request(url, headers={"User-Agent": "Mozilla/5.0 Freenary/2.0", "Accept": "application/json", **(headers or {})})
     with urlopen(request, timeout=8) as response:
         return json.load(response)
 
@@ -383,6 +403,7 @@ def fetch_asset_market(args):
     elif resolved["symbol"]:
         try:
             market = chart(resolved["symbol"])
+            refresh_meta_price(market.get("meta"), resolved["symbol"])
         except Exception as error:
             issue = f"cotation indisponible pour {resolved['symbol']}: {error}"
     else:
@@ -886,6 +907,7 @@ def paper_quote(identifier):
     try:
         market = chart(symbol, "2y", "1d", "")
         meta = market.get("meta") or {}
+        refresh_meta_price(meta, symbol)
         price = positive_number(meta.get("regularMarketPrice"), "Cours")
         currency = meta.get("currency")
         if not currency:
@@ -967,15 +989,51 @@ def trading_market(symbol, interval, updated_at):
     return result
 
 
-def finnhub_quote(symbol):
-    """Optional real-time last trade for US tickers (free Finnhub key in FINNHUB_API_KEY)."""
-    if not FINNHUB_KEY or not re.fullmatch(r"[A-Z]{1,5}", symbol or ""):
+def alpaca_quote(symbol):
+    """Real-time last trade of a US ticker from Alpaca's free IEX feed (needs ALPACA_API_KEY_ID / ALPACA_API_SECRET_KEY)."""
+    if not (ALPACA_KEY_ID and ALPACA_SECRET) or not US_SYMBOL.fullmatch(symbol or ""):
         return None
-    data = fetch_json("https://finnhub.io/api/v1/quote?symbol=" + quote(symbol) + "&token=" + quote(FINNHUB_KEY))
-    price, stamp = data.get("c"), data.get("t")
-    if isinstance(price, (int, float)) and price > 0 and isinstance(stamp, int) and stamp > 0:
-        return {"price": float(price), "time": stamp}
-    return None
+    data = fetch_json("https://data.alpaca.markets/v2/stocks/" + quote(symbol.replace("-", "."), safe=".")
+                      + "/trades/latest?feed=iex",
+                      {"APCA-API-KEY-ID": ALPACA_KEY_ID, "APCA-API-SECRET-KEY": ALPACA_SECRET})
+    trade = data.get("trade") or {}
+    price = trade.get("p")
+    stamp = re.sub(r"(\.\d{6})\d*Z$", r"\1+00:00", str(trade.get("t") or "")).replace("Z", "+00:00")
+    if not isinstance(price, (int, float)) or price <= 0 or not stamp:
+        return None
+    return {"price": float(price), "time": int(datetime.fromisoformat(stamp).timestamp())}
+
+
+def live_us_quote(symbol):
+    """Fresher last trade for a US ticker from Alpaca; callers fall back to Yahoo when it is unavailable.
+
+    Results, including misses, are cached briefly so many consumers never exceed the providers' rate limits."""
+    if not (ALPACA_KEY_ID and ALPACA_SECRET) or not US_SYMBOL.fullmatch(symbol or ""):
+        return None
+    now = time.time()
+    with LIVE_CACHE_LOCK:
+        hit = LIVE_CACHE.get(symbol)
+    if hit and now < hit[0]:
+        return hit[1]
+    try:
+        result = alpaca_quote(symbol)
+    except Exception as error:
+        logging.info("Cotation directe %s via Alpaca : %s", symbol, error)
+        result = None
+    if result:
+        result = {**result, "source": "Alpaca"}
+    with LIVE_CACHE_LOCK:
+        LIVE_CACHE[symbol] = (now + (10 if result else 60), result)
+    return result
+
+
+def refresh_meta_price(meta, symbol):
+    """Replace a quote's price by a strictly fresher US last trade, in place."""
+    if (meta or {}).get("currency") != "USD":
+        return
+    live = live_us_quote(symbol)
+    if live and live["time"] > (meta.get("regularMarketTime") or 0):
+        meta["regularMarketPrice"], meta["regularMarketTime"] = live["price"], live["time"]
 
 
 trading_service = TradingService(
@@ -984,7 +1042,7 @@ trading_service = TradingService(
     lambda identifier: resolve_asset(clean_row({"identifier": identifier})).get("symbol") or identifier,
     trading_market,
     lambda identifier, symbol: ensure_icon(identifier, symbol, ICON_DOMAINS.get(identifier, "")),
-    finnhub_quote if FINNHUB_KEY else None,
+    live_us_quote,
 )
 
 

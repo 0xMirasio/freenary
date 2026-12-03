@@ -5,7 +5,8 @@ services:
     container_name: freenary
     restart: unless-stopped
     environment:
-      FINNHUB_API_KEY: ${FINNHUB_API_KEY:-}
+      ALPACA_API_KEY_ID: ${ALPACA_API_KEY_ID:-}
+      ALPACA_API_SECRET_KEY: ${ALPACA_API_SECRET_KEY:-}
     ports:
       - "127.0.0.1:4173:4173"
     volumes:
