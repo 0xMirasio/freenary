@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS paper_positions (
  name TEXT NOT NULL, shares REAL NOT NULL, cost REAL NOT NULL,
  price REAL NOT NULL, quoted_at INTEGER NOT NULL DEFAULT 0,
  group_name TEXT NOT NULL DEFAULT 'Virtuel',
+ sector TEXT NOT NULL DEFAULT '',
  PRIMARY KEY(user_id,identifier,group_name));
 CREATE TABLE IF NOT EXISTS paper_trades (
  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
@@ -70,6 +71,8 @@ def migrate_paper(db):
         db.execute("INSERT INTO paper_positions_v2 SELECT *, 'Virtuel' FROM paper_positions")
         db.execute('DROP TABLE paper_positions')
         db.execute('ALTER TABLE paper_positions_v2 RENAME TO paper_positions')
+    if 'sector' not in {r['name'] for r in db.execute('PRAGMA table_info(paper_positions)')}:
+        db.execute("ALTER TABLE paper_positions ADD COLUMN sector TEXT NOT NULL DEFAULT ''")
     if 'group_name' not in {r['name'] for r in db.execute('PRAGMA table_info(paper_trades)')}:
         db.execute("ALTER TABLE paper_trades ADD COLUMN group_name TEXT NOT NULL DEFAULT 'Virtuel'")
     columns = {r['name'] for r in db.execute('PRAGMA table_info(paper_trades)')}
@@ -77,6 +80,10 @@ def migrate_paper(db):
         if name not in columns:
             db.execute(f'ALTER TABLE paper_trades ADD COLUMN {name} {definition}')
     db.execute('UPDATE paper_trades SET original_price=price WHERE original_price IS NULL')
+
+
+def sector_value(value):
+    return re.sub(r'\s+', ' ', str(value or '')).strip()[:80]
 
 
 def identifier_value(value):
@@ -195,8 +202,9 @@ class PaperService:
                 db.execute('DELETE FROM paper_asset_snapshots WHERE user_id=? AND identifier=? AND group_name=?',(user_id,identifier,group))
             else:
                 name = position['name'] if position else str(data.get('name') or identifier)[:120]
-                db.execute('INSERT INTO paper_positions VALUES(?,?,?,?,?,?,0,?) ON CONFLICT(user_id,identifier,group_name) DO UPDATE SET name=excluded.name,shares=excluded.shares,cost=excluded.cost,price=excluded.price,quoted_at=0',
-                           (user_id,identifier,name,quantity,cost,price,group))
+                sector = (position['sector'] if position else '') or sector_value(data.get('sector'))  # an existing sector is kept
+                db.execute('INSERT INTO paper_positions(user_id,identifier,name,shares,cost,price,quoted_at,group_name,sector) VALUES(?,?,?,?,?,?,0,?,?) ON CONFLICT(user_id,identifier,group_name) DO UPDATE SET name=excluded.name,shares=excluded.shares,cost=excluded.cost,price=excluded.price,quoted_at=0,sector=excluded.sector',
+                           (user_id,identifier,name,quantity,cost,price,group,sector))
             db.execute("UPDATE paper_accounts SET cash=?,cash_usd=?,usd_rate=CASE WHEN ?='USD' THEN ? ELSE usd_rate END WHERE user_id=?",
                        (cash,cash_usd,currency,rate,user_id))
             db.execute('INSERT INTO paper_trades(user_id,identifier,side,shares,price,recorded_at,group_name,currency,original_price,fx_rate) VALUES(?,?,?,?,?,?,?,?,?,?)',
@@ -228,8 +236,8 @@ class PaperService:
                 db.execute('UPDATE paper_accounts SET cash=?,cash_usd=0 WHERE user_id=?',(cash,user_id))
             db.execute('DELETE FROM paper_positions WHERE user_id=?',(user_id,))
             for p in positions:
-                db.execute('INSERT INTO paper_positions VALUES(?,?,?,?,?,?,?,?)',
-                           (user_id,p['identifier'],p['name'],p['shares'],p['cost'],p['price'],p['quoted_at'],p['group']))
+                db.execute('INSERT INTO paper_positions(user_id,identifier,name,shares,cost,price,quoted_at,group_name,sector) VALUES(?,?,?,?,?,?,?,?,?)',
+                           (user_id,p['identifier'],p['name'],p['shares'],p['cost'],p['price'],p['quoted_at'],p['group'],sector_value(p.get('sector'))))
             db.execute('INSERT INTO paper_imports VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET csv_text=excluded.csv_text,filename=excluded.filename,imported_at=excluded.imported_at',
                        (user_id,text,filename[:200],int(time.time()*1000)))
             self.snapshot(db,user_id)
@@ -237,6 +245,7 @@ class PaperService:
     def edit_position(self, user_id, data):
         identifier = identifier_value(data.get('identifier'))
         group = str(data.get('group') or 'Virtuel')[:200]
+        new_group = str(data.get('newGroup') or '').strip()[:200] or group
         shares = positive_number(data.get('shares'),'Nombre d’actions',1e9)
         currency = data.get('currency','EUR')
         if currency not in ('EUR','USD'):
@@ -251,7 +260,15 @@ class PaperService:
             row = db.execute('SELECT 1 FROM paper_positions WHERE user_id=? AND identifier=? AND group_name=?',(user_id,identifier,group)).fetchone()
             if not row:
                 raise ValueError('Cette position n’existe plus.')
+            if new_group != group:
+                if db.execute('SELECT 1 FROM paper_positions WHERE user_id=? AND identifier=? AND group_name=?',(user_id,identifier,new_group)).fetchone():
+                    raise ValueError(f'{identifier} existe déjà dans l’enveloppe « {new_group} ».')
+                for table in ('paper_positions','paper_trades','paper_asset_snapshots'):
+                    db.execute(f'UPDATE OR IGNORE {table} SET group_name=? WHERE user_id=? AND identifier=? AND group_name=?',(new_group,user_id,identifier,group))
+                group = new_group
             db.execute('UPDATE paper_positions SET shares=?,cost=? WHERE user_id=? AND identifier=? AND group_name=?',(shares,shares*pru,user_id,identifier,group))
+            if 'sector' in data:
+                db.execute('UPDATE paper_positions SET sector=? WHERE user_id=? AND identifier=? AND group_name=?',(sector_value(data.get('sector')),user_id,identifier,group))
             db.execute("INSERT INTO paper_trades(user_id,identifier,side,shares,price,recorded_at,group_name,original_price,currency,fx_rate) VALUES(?,?,'edit',?,?,?,?,?,?,?)",(user_id,identifier,shares,pru,int(time.time()*1000),group,original_pru,currency,rate))
             self.snapshot(db,user_id)
 

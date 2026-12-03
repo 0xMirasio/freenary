@@ -1,9 +1,9 @@
 import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261202-shared-performance';
-import { createPositionTable } from '/positions.js?v=20261203-views';
+import { createPositionTable } from '/positions.js?v=20261203-v120';
 import { nativePriceOnlyMarkup } from '/quotes.js?v=20261202-shared-performance';
 import { renderPerformanceSummary } from '/stats.js?v=20261202-operation-history-v1';
-import { aggregate, compactEuro, mountAllocation } from '/allocation.js?v=20261203-views';
-import { mountTabs } from '/tabs.js?v=20261203-views';
+import { aggregate, compactEuro, mountAllocation } from '/allocation.js?v=20261203-v120';
+import { mountTabs } from '/tabs.js?v=20261203-v120';
 const euro = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 const operationEuros = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), {style:'currency',currency:'EUR',maximumFractionDigits:4});
 const operationNumber = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), {maximumFractionDigits:8});
@@ -157,6 +157,8 @@ function openRealEdit(asset) {
   const averageEur=position.reduce((total,row)=>total+row.shares*row.pruEur,0)/shares;
   const usd=asset.pruQuoteCurrency==='USD';
   const averageUsd=usd?position.reduce((total,row)=>total+row.shares*row.pruQuote,0)/shares:null;
+  editForm.elements.newGroup.value=asset.group||'CTO Général';
+  editForm.elements.sector.value=asset.sector||'Actions générales';
   editForm.elements.shares.value=shares;
   editForm.elements.currency.value=usd?'USD':'EUR';
   const price=usd?averageUsd:averageEur;
@@ -243,7 +245,14 @@ function openAccount(name) {
   if(!$('#groupDialog').open)$('#groupDialog').showModal();
 }
 
+function fillOptions() {
+  const fill=(id,values)=>{$(id).replaceChildren(...[...new Set(values.filter(Boolean))].sort((a,b)=>a.localeCompare(b)).map(value=>new Option(value)))};
+  fill('#groupOptions',[...portfolio.assets.filter(a=>!a.isCash).map(a=>a.group),'CTO Général']);
+  fill('#sectorOptions',[...portfolio.assets.filter(a=>!a.isCash).map(a=>a.sector),'Actions générales']);
+}
+
 function render() {
+  fillOptions();
   $('#resetGraphButton').disabled = false;
   performance.update(portfolio);
   $('#updatedAt').textContent=new Date(portfolio.updatedAt).toLocaleTimeString((globalThis.LOCALE||'fr-FR'),{hour:'2-digit',minute:'2-digit'});
@@ -315,7 +324,7 @@ $('#realQuoteButton').addEventListener('click',lookupRealQuote);
 for(const name of ['shares','price','fxRate'])realForm.elements[name].addEventListener('input',renderRealTradePreview);
 realForm.elements.currency.addEventListener('change',()=>{const usd=realForm.elements.currency.value==='USD';realForm.elements.price.value='';realForm.elements.fxRate.value='';realForm.elements.fxRate.disabled=!usd;realForm.elements.fxRate.required=usd;$('#realFxFields').hidden=!usd;$('#realPriceLabel').textContent=`Prix d’achat par action (${usd?'USD $':'EUR €'})`;renderRealTradePreview()});
 $('#realFxButton').addEventListener('click',async()=>{try{const result=await fetch('/api/virtual/fx?currency=USD').then(r=>r.json());if(!result.rate)throw new Error(result.error||'Taux indisponible');realForm.elements.fxRate.value=result.rate;renderRealTradePreview()}catch(error){$('#realQuoteStatus').textContent=error.message}});
-realForm.addEventListener('submit',async event=>{event.preventDefault();const button=$('#realTradeSubmit');button.disabled=true;try{const payload={identifier:realForm.elements.identifier.value,name:realQuoteName,group:realForm.elements.group.value,side:'buy',shares:realForm.elements.shares.value,price:realForm.elements.price.value,currency:realForm.elements.currency.value,fxRate:realForm.elements.fxRate.value};const response=await fetch('/api/portfolio/trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}),data=await response.json();if(!response.ok)throw new Error(data.error||'Achat impossible');portfolio=data;render();realForm.elements.shares.value='';renderRealTradePreview();toast('Achat ajouté au portefeuille réel')}catch(error){$('#realQuoteStatus').textContent=error.message}finally{button.disabled=false}});
+realForm.addEventListener('submit',async event=>{event.preventDefault();const button=$('#realTradeSubmit');button.disabled=true;try{const payload={identifier:realForm.elements.identifier.value,name:realQuoteName,group:realForm.elements.group.value,side:'buy',sector:realForm.elements.sector.value,shares:realForm.elements.shares.value,price:realForm.elements.price.value,currency:realForm.elements.currency.value,fxRate:realForm.elements.fxRate.value};const response=await fetch('/api/portfolio/trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}),data=await response.json();if(!response.ok)throw new Error(data.error||'Achat impossible');portfolio=data;render();realForm.elements.shares.value='';renderRealTradePreview();toast('Achat ajouté au portefeuille réel')}catch(error){$('#realQuoteStatus').textContent=error.message}finally{button.disabled=false}});
 const sellForm=$('#realSellForm');
 sellForm.elements.mode.addEventListener('change',()=>{const partial=sellForm.elements.mode.value==='partial';$('#realSellSharesField').hidden=!partial;sellForm.elements.shares.disabled=!partial;sellForm.elements.shares.required=partial;realSellPreview()});
 for(const name of ['shares','price','fxRate'])sellForm.elements[name].addEventListener('input',realSellPreview);

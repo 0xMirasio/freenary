@@ -69,7 +69,7 @@ class VirtualEnrichmentTests(unittest.TestCase):
         first, second = result['positions']
         self.assertEqual(first['sector'], 'Technologie')
         self.assertAlmostEqual(first['upcomingDividends'][0]['amountPerShare'], 1.6)  # converted at the quote's own rate
-        self.assertEqual((second['sector'], second['upcomingDividends']), ('Diversifié', []))
+        self.assertEqual((second['sector'], second['upcomingDividends']), ('Actions générales', []))
 
 
 class LiveQuoteTests(unittest.TestCase):

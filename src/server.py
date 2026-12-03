@@ -51,6 +51,8 @@ YAHOO_OPENER = build_opener(HTTPCookieProcessor(YAHOO_JAR))
 YAHOO_CRUMB = None
 YAHOO_LOCK = threading.Lock()
 
+DEFAULT_GROUP = "CTO Général"
+DEFAULT_SECTOR = "Actions générales"
 SYMBOL_OVERRIDES = {
     "YDX": "NBIS", "2DG": "2DG.F", "X1B": "X1B.F", "PNG": "PNG.V",
     "QS0004033864": "0P0000XO1E.F", "QS0004034789": "0P0001CW7D.F",
@@ -337,7 +339,7 @@ def infer_sector(name, supplied=""):
         return "Liquidités"
     if any(word in value for word in ("emploi", "solidaire")):
         return "Économie sociale"
-    return "Diversifié"
+    return DEFAULT_SECTOR
 
 
 def resolve_asset(row):
@@ -650,6 +652,8 @@ def real_trade(user_id, data):
         raise ValueError("Indiquez un ticker ou un ISIN valide.")
     group = str(data.get("group") or "").strip()[:200]
     side = data.get("side")
+    if not group and side == "buy":
+        group = DEFAULT_GROUP
     if not group or side not in ("buy", "sell", "edit"):
         raise ValueError("Indiquez une enveloppe et une opération valide.")
     shares = float(str(data.get("shares") or "").replace(",", "."))
@@ -674,6 +678,12 @@ def real_trade(user_id, data):
             return {str(k or "").strip().lower(): str(v or "").strip() for k,v in row.items()}
         matches = [r for r in records if (norm(r).get("isin") or norm(r).get("indicatif") or norm(r).get("identifier") or "").upper() == identifier
                    and (norm(r).get("groups_name") or norm(r).get("group_name") or norm(r).get("group") or "") == group]
+        sector = " ".join(str(data.get("sector") or "").split())[:80]
+        new_group = " ".join(str(data.get("newGroup") or "").split())[:200] or group
+        if side == "edit" and new_group != group and any(
+                (norm(r).get("isin") or norm(r).get("indicatif") or norm(r).get("identifier") or "").upper() == identifier
+                and (norm(r).get("groups_name") or norm(r).get("group_name") or norm(r).get("group") or "") == new_group for r in records):
+            raise ValueError(f"{identifier} existe déjà dans l’enveloppe « {new_group} ».")
         current_shares = sum(float((norm(r).get("total_share") or norm(r).get("share") or norm(r).get("shares") or "0").replace(",", ".") or 0) for r in matches)
         if side == "sell":
             if data.get("confirmed") is not True:
@@ -730,6 +740,19 @@ def real_trade(user_id, data):
                     elif low in ("groups_name","group_name","group"): target[key]=group
                     elif low in ("name",): target[key]=name
                     elif low in ("currency",): target[key]="EUR"
+            sector_key = next((key for key in fieldnames if key.lower().strip() == "sector"), None)
+            if sector_key is None and sector and (side == "buy" or "sector" in data):
+                sector_key = "Sector"
+                fieldnames.append(sector_key)
+            if sector_key is not None:
+                if side == "edit" and "sector" in data:
+                    target[sector_key] = sector
+                elif side == "buy" and not str(target.get(sector_key) or "").strip():
+                    target[sector_key] = sector
+            if side == "edit" and new_group != group:
+                for key in fieldnames:
+                    if key.lower().strip() in ("groups_name","group_name","group"): target[key] = new_group
+                group = new_group
             for key in fieldnames:
                 low=key.lower().strip()
                 if low in ("total_share","share","shares"): target[key]=format(new_shares,".10f").rstrip("0").rstrip(".")
@@ -881,12 +904,32 @@ def paper_quote(identifier):
         raise ValueError("Cotation indisponible. Vous pouvez saisir un prix de simulation en EUR.")
 
 
-def enrich_virtual(data):
-    """Sector and declared dividends of simulated positions, from local data only (no network)."""
+def real_sectors(user_id):
+    """Sectors typed by the user in the real portfolio, by identifier (local data only)."""
+    source = source_for(user_id) if user_id else None
+    if source is None:
+        return {}
+    try:
+        rows = parse_csv_text(source.read_text(encoding="utf-8-sig"))[0]
+    except (OSError, ValueError):
+        return {}
+    sectors = {}
+    for row in rows:
+        if row["sector"] and row["identifier"] not in CASH_CURRENCIES:
+            sectors.setdefault(row["identifier"].upper(), row["sector"])
+    return sectors
+
+
+def enrich_virtual(data, user_id=None):
+    """Sector and declared dividends of simulated positions, from local data only (no network).
+
+    A sector set on the position wins; otherwise the sector of the same identifier in the real portfolio is used."""
     account = data.get("account") or {}
+    shared = real_sectors(user_id)
     for position in data.get("positions", []):
         cached = RESOLUTION_CACHE.get((position["identifier"], "", ""))
-        position["sector"] = (cached or {}).get("sector") or infer_sector(position["name"])
+        position["sector"] = (position.get("sector") or shared.get(position["identifier"].upper())
+                              or (cached or {}).get("sector") or infer_sector(position["name"]))
         event = future_dividend(position["identifier"], position.get("quoteSymbol"), None)
         position["upcomingDividends"] = []
         if event:
@@ -1049,7 +1092,8 @@ def prepare_paper_import(text):
         key = (asset['group'],asset['id'].upper())
         if key not in positions:
             positions[key] = {'identifier':key[1],'group':key[0],'name':asset['name'],'shares':0,'cost':0,
-                              'price':price,'quoted_at':int(time.time()*1000) if item['market'] else 0}
+                              'price':price,'quoted_at':int(time.time()*1000) if item['market'] else 0,
+                              'sector':item['row']['sector']}
         positions[key]['shares'] += asset['shares']
         positions[key]['cost'] += asset['cost']
         if positions[key]['shares'] > 1e9:
@@ -1228,7 +1272,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json(200, {key:value for key,value in quote_data.items() if key!='marketHistory'})
                 virtual = paper_service.portfolio(user["id"], force)
                 if parsed.path == "/api/virtual":
-                    return self.send_json(200, enrich_virtual(virtual))
+                    return self.send_json(200, enrich_virtual(virtual, user["id"]))
                 real = build_portfolio(user["id"], force)
                 series = compare_series(real["series"], virtual["series"])
                 return self.send_json(200, {"real": real, "virtual": virtual, "series": series})

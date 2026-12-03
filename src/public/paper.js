@@ -1,10 +1,10 @@
 const cv = name => (window.cssVar ? window.cssVar(name) : '') || '#888';
 import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261202-shared-performance';
-import { createPositionTable } from '/positions.js?v=20261203-views';
+import { createPositionTable } from '/positions.js?v=20261203-v120';
 import { formatNativePrice } from '/quotes.js?v=20261202-shared-performance';
 import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=20261202-operation-history-v1';
-import { aggregate, compactEuro, mountAllocation } from '/allocation.js?v=20261203-views';
-import { mountTabs } from '/tabs.js?v=20261203-views';
+import { aggregate, compactEuro, mountAllocation } from '/allocation.js?v=20261203-v120';
+import { mountTabs } from '/tabs.js?v=20261203-v120';
 import { comparisonPeriods, comparisonSeriesForPeriod } from '/comparison.js?v=20261202-operation-history-v1';
 
 const $ = selector => document.querySelector(selector);
@@ -124,11 +124,18 @@ function openCashDialog(currency) {
   cashDialog.showModal();$('#cashForm').elements.amount.select();
 }
 
+function fillOptions() {
+  const fill=(id,values)=>{$(id).replaceChildren(...[...new Set(values.filter(Boolean))].sort((a,b)=>a.localeCompare(b)).map(value=>new Option(value)))};
+  fill('#groupOptions',[...data.positions.map(p=>p.group),'CTO Général']);
+  fill('#sectorOptions',[...data.positions.map(p=>p.sector),'Actions générales']);
+}
+
 function renderVirtual() {
   const exists=!!data.account;
   $('#createPanel').hidden=exists; $('#virtualContent').hidden=!exists;
   $('#resetSimulationButton').hidden=!exists;
   if(!exists) return;
+  fillOptions();
   $('#resetPaperGraph').disabled=false;
   const {total} = performanceSummary(data.positions);
   virtualPerformance.update({
@@ -167,7 +174,8 @@ function openPosition(position,mode) {
   $('#positionDialogLabel').textContent=edit?'CORRIGER UNE POSITION':'VENTE DE LA POSITION';
   $('#positionDialogTitle').textContent=`${position.name} · ${position.group}`;
   $('#positionDialogInfo').textContent=edit?'Modifiez la quantité et le PRU. Cette correction ne déplace pas de liquidités. Vous pouvez ensuite réinitialiser le graphique si nécessaire.':`Vendre les ${number.format(position.shares)} actions et supprimer cette ligne ? Le produit de la vente sera ajouté à vos liquidités virtuelles et l’opération sera conservée dans le journal.`;
-  $('#positionEditFields').hidden=!edit; $('#positionSellFields').hidden=edit;
+  $('#positionEditFields').hidden=!edit; $('#positionSellFields').hidden=edit; $('#positionMetaFields').hidden=!edit;
+  $('#positionGroup').value=position.group||'CTO Général'; $('#positionSector').value=position.sector||'Actions générales';
   $('#positionShares').required=edit; $('#positionPru').required=edit; $('#positionSalePrice').required=!edit;
   $('#positionShares').disabled=!edit; $('#positionPru').disabled=!edit; $('#positionSalePrice').disabled=edit;
   positionEditCurrency=position.pruQuoteCurrency==='USD'?'USD':'EUR';
@@ -354,7 +362,7 @@ if($('#createForm')) {
     $('#positionError').textContent='';
     try {
       const payload={identifier:selectedPosition.identifier,group:selectedPosition.group};
-      if(positionMode==='edit') await api('/api/virtual/position/edit',{...payload,shares:$('#positionShares').value,pru:$('#positionPru').value,currency:positionEditCurrency,fxRate:$('#positionPruFxRate').value});
+      if(positionMode==='edit') await api('/api/virtual/position/edit',{...payload,newGroup:$('#positionGroup').value,sector:$('#positionSector').value,shares:$('#positionShares').value,pru:$('#positionPru').value,currency:positionEditCurrency,fxRate:$('#positionPruFxRate').value});
       else await api('/api/virtual/position/sell',{...payload,sellAll:$('#positionSaleMode').value==='all',shares:$('#positionSaleMode').value==='all'?1:$('#positionSaleShares').value,price:$('#positionSalePrice').value,currency:$('#positionSaleCurrency').value,fxRate:$('#positionSaleFxRate').value,confirmed:true});
       $('#positionDialog').close();await load();message(positionMode==='edit'?'Position corrigée.':'Vente enregistrée.');
     } catch(error) { if($('#positionDialog').open)$('#positionError').textContent=error.message;else message(error.message,true); }
@@ -364,7 +372,7 @@ if($('#createForm')) {
     await load(); message('Votre portefeuille virtuel est prêt.');
   });});
   $('#tradeForm').addEventListener('submit',event=>{event.preventDefault();const form=event.currentTarget;action($('#tradeSubmit'),async()=>{
-    await api('/api/virtual/trade',{identifier:form.elements.identifier.value,group:form.elements.group.value,side:form.elements.side.value,shares:form.elements.shares.value,price:form.elements.price.value,currency:form.elements.currency.value,fxRate:form.elements.fxRate.value,name:quoteName});
+    await api('/api/virtual/trade',{identifier:form.elements.identifier.value,group:form.elements.group.value,sector:form.elements.sector.value,side:form.elements.side.value,shares:form.elements.shares.value,price:form.elements.price.value,currency:form.elements.currency.value,fxRate:form.elements.fxRate.value,name:quoteName});
     await load(); form.elements.shares.value=''; updateTradePreview(); message('Opération simulée enregistrée.');
   });});
   $('#quoteButton').addEventListener('click',event=>action(event.currentTarget,()=>lookupTrackerQuote(true)));
