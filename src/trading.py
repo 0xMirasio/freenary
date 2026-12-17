@@ -89,6 +89,21 @@ def market_is_live(bars, now):
     return bool(bars) and now - bars[-1][0] < 2*HOUR
 
 
+def is_live_point(bar):
+    """Yahoo ends an hourly series with the latest quote: flat, without volume, stamped to the second."""
+    return bar[1] == bar[2] == bar[3] == bar[4] and not bar[5] and bar[0] % 900 != 0
+
+
+def fold_live_point(bars):
+    """Fold the trailing quote into the candle it belongs to."""
+    if len(bars) < 2 or not is_live_point(bars[-1]):
+        return
+    point, candle = bars[-1], bars[-2]
+    if point[0] - candle[0] < HOUR and point[6] == candle[6]:
+        candle[2], candle[3], candle[4] = max(candle[2], point[2]), min(candle[3], point[3]), point[4]
+        bars.pop()
+
+
 def extract_bars(market, interval):
     meta = market.get("meta") or {}
     if meta.get("dataGranularity") != interval:
@@ -111,6 +126,8 @@ def extract_bars(market, interval):
     if not bars or not meta.get("currency"):
         raise ValueError("Aucune bougie exploitable pour cette cotation.")
     price = meta.get("regularMarketPrice")
+    if interval == "1h":
+        fold_live_point(bars)
     return bars, {
         "currency": meta["currency"],
         "timezone": meta.get("exchangeTimezoneName") or "UTC",
@@ -252,7 +269,8 @@ class TradingService:
                 if row and row["bars"] and interval in {"1h", "1h-archive"}:
                     before = previous_meta
                     if (before["symbol"], before["currency"]) == (meta["symbol"], meta["currency"]):
-                        combined = {bar[0]: bar for bar in json.loads(row["bars"])}
+                        # A quote kept from an earlier response is obsolete: it must not become a candle.
+                        combined = {bar[0]: bar for bar in json.loads(row["bars"]) if not is_live_point(bar)}
                         combined.update((bar[0], bar) for bar in bars)
                         oldest = now - 10*366*24*HOUR
                         bars = sorted((bar for bar in combined.values() if bar[0] >= oldest), key=lambda bar: bar[0])
