@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS trading_history (
 );
 """
 HOUR = 3600
-PERIODS = {"1h": "1h", "1d": "1h", "6m": "1d", "1y": "1d", "all": "1d"}
+PERIODS = {"1h": "1h", "1d": "1h", "1m": "1h", "6m": "1d", "1y": "1d", "all": "1d"}
 
 
 def extended_sessions(meta):

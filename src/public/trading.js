@@ -317,8 +317,13 @@ function resetChart() {
   const scale = chart.timeScale();
   const end = candles.length - 1;
   let start = 0;
-  if (data.interval === '1h') {
-    scale.applyOptions({ barSpacing: 10, rightOffset: 3 });
+  const months = { '1m': 1, '6m': 6, '1y': 12 }[period];
+  if (data.interval === '1h') scale.applyOptions({ barSpacing: 10, rightOffset: 3 });
+  if (months) {
+    const date = new Date(candles[end].time * 1000);
+    date.setUTCMonth(date.getUTCMonth() - months);
+    start = Math.max(0, candles.findIndex(bar => bar.time * 1000 >= date.getTime()));
+  } else if (data.interval === '1h') {
     if (period === '1h') {
       scale.scrollToPosition(3, false);
       return;
@@ -328,10 +333,6 @@ function resetChart() {
     while (start > 0 && exchangeDate(candles[start-1].time, { dateStyle: 'short' }) === lastDate) start--;
     // Keep the 1D view readable even when the exchange has only opened a few bars.
     start = Math.max(0, Math.min(start, end - 24));
-  } else if (period === '6m' || period === '1y') {
-    const date = new Date(candles[end].time * 1000);
-    date.setUTCMonth(date.getUTCMonth() - (period === '6m' ? 6 : 12));
-    start = Math.max(0, candles.findIndex(bar => bar.time * 1000 >= date.getTime()));
   } else if (period === 'all') {
     scale.fitContent();
     return;
