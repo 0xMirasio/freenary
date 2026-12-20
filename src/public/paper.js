@@ -1,6 +1,6 @@
 const cv = name => (window.cssVar ? window.cssVar(name) : '') || '#888';
-import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v150';
-import { mountPerformanceCharts, mountEnvelopeChart, drawLines } from '/perf-charts.js?v=20261220-v151';
+import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v152';
+import { mountPerformanceCharts, mountEnvelopeChart, drawLines } from '/perf-charts.js?v=20261220-v152';
 import { createPositionTable } from '/positions.js?v=20261220-v150';
 import { formatNativePrice } from '/quotes.js?v=20261202-shared-performance';
 import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=20261220-v141';
@@ -195,6 +195,21 @@ async function bookAction(path, body, done) {
   await load(); message(done);
 }
 
+/* ---------- envelopes and deposits of the displayed virtual portfolio (v1.5.2) ---------- */
+function fillEnvelopeSelects(extra) {
+  const names=(data?.envelopes||[]).map(envelope=>envelope.name);
+  if(extra&&!names.includes(extra))names.push(extra);
+  for(const select of document.querySelectorAll('.envelope-select')){
+    const current=select.value;
+    select.replaceChildren(...names.map(name=>new Option(name,name)));
+    if(names.includes(current))select.value=current;
+  }
+}
+function renderEnvelopes() {
+  fillEnvelopeSelects();
+  $('#envelopeRows').innerHTML=(data.envelopes||[]).map(envelope=>`<tr><td><strong>${escape(envelope.name)}</strong></td><td>${money.format(envelope.value)}</td><td>${money.format(envelope.deposits)}</td><td>${envelope.lines}</td><td><div class="position-row-actions"><button type="button" class="soft-button" data-envelope-rename="${escape(envelope.name)}">Renommer</button><button type="button" class="soft-button" data-envelope-delete="${escape(envelope.name)}">Supprimer</button></div></td></tr>`).join('')||'<tr><td colspan="5" class="empty-paper">Aucune enveloppe.</td></tr>';
+}
+
 function renderVirtual() {
   const exists=!!data.account;
   $('#createPanel').hidden=exists; $('#virtualContent').hidden=!exists;
@@ -207,10 +222,13 @@ function renderVirtual() {
     series: data.series,
     value: data.value,
     latentGain: total.gain,
-    latentGainPercent: total.percent
+    latentGainPercent: total.percent,
+    deposits: data.deposits || [],
+    depositTotal: data.depositTotal || 0
   });
   performanceCharts.update([{ name: currentBook()?.name || 'Virtuel', color: '#e89d4c', series: data.series }]);
-  envelopeChart.update(data.accountSeries || {});
+  envelopeChart.update(data.accountSeries || {}, data.deposits || []);
+  renderEnvelopes();
   $('#paperGain').textContent=signed(data.gain);
   $('#paperGainPercent').textContent=pct(data.gainPercent);
   $('#paperGain').className=data.gain<0?'negative':'positive';
@@ -242,7 +260,7 @@ function openPosition(position,mode) {
   $('#positionDialogTitle').textContent=`${position.name} · ${position.group}`;
   $('#positionDialogInfo').textContent=edit?'Modifiez la quantité et le PRU. Cette correction ne déplace pas de liquidités. Vous pouvez ensuite réinitialiser le graphique si nécessaire.':`Vendre les ${number.format(position.shares)} actions et supprimer cette ligne ? Le produit de la vente sera ajouté à vos liquidités virtuelles et l’opération sera conservée dans le journal.`;
   $('#positionEditFields').hidden=!edit; $('#positionSellFields').hidden=edit; $('#positionMetaFields').hidden=!edit;
-  $('#positionGroup').value=position.group||'CTO Général'; $('#positionSector').value=position.sector||'Actions générales';
+  fillEnvelopeSelects(position.group);$('#positionGroup').value=position.group; $('#positionSector').value=position.sector||'Actions générales';
   $('#positionShares').required=edit; $('#positionPru').required=edit; $('#positionSalePrice').required=!edit;
   $('#positionShares').disabled=!edit; $('#positionPru').disabled=!edit; $('#positionSalePrice').disabled=edit;
   positionEditCurrency=position.pruQuoteCurrency==='USD'?'USD':'EUR';
@@ -481,6 +499,24 @@ if($('#createForm')) {
       return;
     }
     switchBook(value);
+  });
+  $('#virtualDepositForm').addEventListener('submit',event=>{event.preventDefault();const form=event.currentTarget;action(form.querySelector('button[type="submit"]'),async()=>{
+    await api('/api/virtual/deposit',{group:form.elements.group.value,amount:form.elements.amount.value});
+    form.elements.amount.value='';await load();message('Versement enregistré.');
+  });});
+  $('#envelopeCreateForm').addEventListener('submit',event=>{event.preventDefault();const form=event.currentTarget;action(form.querySelector('button[type="submit"]'),async()=>{
+    await api('/api/virtual/envelope',{action:'create',name:form.elements.name.value});
+    const name=form.elements.name.value.trim();form.reset();await load();message(`Enveloppe « ${name} » créée.`);
+  });});
+  $('#envelopeRows').addEventListener('click',event=>{
+    const button=event.target.closest('button');if(!button)return;
+    const name=button.dataset.envelopeRename??button.dataset.envelopeDelete;
+    if(button.dataset.envelopeRename!==undefined){
+      const next=window.prompt('Nouveau nom de l’enveloppe',name);if(next===null||next.trim()===name)return;
+      return action(button,async()=>{await api('/api/virtual/envelope',{action:'rename',name,newName:next});await load();message('Enveloppe renommée.');});
+    }
+    if(!window.confirm(`Supprimer l’enveloppe « ${name} » ?`))return;
+    action(button,async()=>{await api('/api/virtual/envelope',{action:'delete',name});await load();message('Enveloppe supprimée.');});
   });
   $('#bookRows').addEventListener('click',event=>{
     const button=event.target.closest('button');

@@ -30,6 +30,9 @@ class RealGroupSectorTests(unittest.TestCase):
         server.real_trade(2, {'identifier': 'FR0000000002', 'group': 'PEA', 'side': 'edit', 'shares': 4, 'price': 50, 'currency': 'EUR', **extra})
 
     def test_edit_moves_position_and_sets_sector(self):
+        with self.assertRaises(ValueError):  # the target envelope must exist
+            self.edit(newGroup='CTO Fortuneo', sector='Énergie')
+        server.real_envelope(2, {'action': 'create', 'name': 'CTO Fortuneo'})
         self.edit(newGroup='CTO Fortuneo', sector='Énergie')
         self.assertIn(('FR0000000002', 'CTO Fortuneo', 4.0, 'Énergie'), self.rows())
         self.assertNotIn('PEA', [r[1] for r in self.rows() if r[0] == 'FR0000000002'])
@@ -43,13 +46,42 @@ class RealGroupSectorTests(unittest.TestCase):
             server.real_trade(2, {'identifier': 'US0000000001', 'group': 'PEA', 'side': 'edit', 'shares': 1, 'price': 100, 'currency': 'USD', 'fxRate': .9, 'newGroup': 'CTO'})
         self.assertEqual(len(self.rows()), 3)
 
-    def test_buy_defaults_to_general_cto_and_keeps_existing_sector(self):
-        server.real_trade(2, {'identifier': 'NEW0000000003', 'side': 'buy', 'shares': 1, 'price': 10, 'currency': 'EUR', 'sector': 'Actions générales'})
-        self.assertIn(('NEW0000000003', 'CTO Général', 1.0, 'Actions générales'), self.rows())
+    def test_buy_needs_an_envelope_and_its_cash_and_keeps_existing_sector(self):
+        with self.assertRaises(ValueError):  # no envelope
+            server.real_trade(2, {'identifier': 'NEW0000000003', 'side': 'buy', 'shares': 1, 'price': 10, 'currency': 'EUR'})
+        with self.assertRaises(ValueError):  # unknown envelope
+            server.real_trade(2, {'identifier': 'NEW0000000003', 'group': 'CTO Général', 'side': 'buy', 'shares': 1, 'price': 10, 'currency': 'EUR'})
+        with self.assertRaises(ValueError) as error:  # no liquidity in the envelope
+            server.real_trade(2, {'identifier': 'NEW0000000003', 'group': 'CTO', 'side': 'buy', 'shares': 1, 'price': 10, 'currency': 'EUR'})
+        self.assertIn('versement', str(error.exception))
+        server.real_deposit(2, {'group': 'CTO', 'amount': 200})
+        server.real_deposit(2, {'group': 'PEA', 'amount': 100})
+        server.real_trade(2, {'identifier': 'NEW0000000003', 'group': 'cto', 'side': 'buy', 'shares': 1, 'price': 10, 'currency': 'EUR', 'sector': 'Actions générales'})
+        self.assertIn(('NEW0000000003', 'CTO', 1.0, 'Actions générales'), self.rows())
+        self.assertIn(('LIQUIDITY_EURO', 'CTO', 190.0, ''), self.rows())
         server.real_trade(2, {'identifier': 'US0000000001', 'group': 'CTO', 'side': 'buy', 'shares': 1, 'price': 100, 'currency': 'USD', 'fxRate': .9, 'sector': 'Autre'})
         self.assertIn(('US0000000001', 'CTO', 11.0, 'Semicondutor'), self.rows())
         server.real_trade(2, {'identifier': 'FR0000000002', 'group': 'PEA', 'side': 'buy', 'shares': 1, 'price': 50, 'currency': 'EUR', 'sector': 'Énergie'})
         self.assertIn(('FR0000000002', 'PEA', 5.0, 'Énergie'), self.rows())  # an empty sector is filled
+        self.assertIn(('LIQUIDITY_EURO', 'CTO', 100.0, ''), self.rows())  # 100 $ at 0.9
+        self.assertIn(('LIQUIDITY_EURO', 'PEA', 50.0, ''), self.rows())
+        with server.db_connect() as db:
+            self.assertEqual([(d['group'], d['amount']) for d in server.envelopes.deposits(db, 'real', 2)], [('CTO', 200), ('PEA', 100)])
+
+    def test_envelopes_are_created_renamed_and_deleted(self):
+        with server.db_connect() as db:
+            self.assertEqual(server.envelopes.names(db, 'real', 2), ['CTO', 'PEA'])  # from the imported CSV
+        with self.assertRaises(ValueError):
+            server.real_envelope(2, {'action': 'create', 'name': 'pea'})
+        server.real_envelope(2, {'action': 'rename', 'name': 'PEA', 'newName': 'PEA Fortuneo'})
+        self.assertEqual({r[1] for r in self.rows()}, {'CTO', 'PEA Fortuneo'})
+        with self.assertRaises(ValueError):  # not empty
+            server.real_envelope(2, {'action': 'delete', 'name': 'PEA Fortuneo'})
+        server.real_envelope(2, {'action': 'create', 'name': 'Vide'})
+        server.real_envelope(2, {'action': 'delete', 'name': 'Vide'})
+        view = server.real_view(2)
+        self.assertEqual([e['name'] for e in view['envelopes']], ['CTO', 'PEA Fortuneo'])
+        self.assertEqual(view['depositTotal'], 0)
 
     def test_sector_column_is_created_when_missing(self):
         server.save_import(2, "ISIN;groups_name;total_share;PRU\nFR0000000002;PEA;4;50\n", 'b.csv')
@@ -73,6 +105,7 @@ class VirtualGroupSectorTests(unittest.TestCase):
 
     def test_edit_changes_group_and_sector_keeping_history(self):
         self.paper.create(2, 1000)
+        self.paper.envelope(2, {'action': 'create', 'name': 'PEA'})
         self.paper.trade(2, {'identifier': 'TEST', 'side': 'buy', 'shares': 2, 'price': 100, 'sector': 'Tech'})
         self.assertEqual(self.position()['sector'], 'Tech')
         self.paper.edit_position(2, {'identifier': 'TEST', 'group': 'Virtuel', 'newGroup': 'PEA', 'sector': 'Énergie', 'shares': 2, 'pru': 100})
@@ -82,6 +115,10 @@ class VirtualGroupSectorTests(unittest.TestCase):
 
     def test_move_onto_existing_position_is_refused_and_sector_survives_buys(self):
         self.paper.create(2, 1000)
+        with self.assertRaises(ValueError):
+            self.paper.trade(2, {'identifier': 'TEST', 'side': 'buy', 'shares': 1, 'price': 10, 'group': 'CTO'})
+        for name in ('CTO', 'PEA'):
+            self.paper.envelope(2, {'action': 'create', 'name': name})
         self.paper.trade(2, {'identifier': 'TEST', 'side': 'buy', 'shares': 1, 'price': 10, 'group': 'CTO', 'sector': 'Tech'})
         self.paper.trade(2, {'identifier': 'TEST', 'side': 'buy', 'shares': 1, 'price': 10, 'group': 'CTO', 'sector': 'Autre'})
         self.assertEqual(self.position('CTO')['sector'], 'Tech')
@@ -89,6 +126,18 @@ class VirtualGroupSectorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.paper.edit_position(2, {'identifier': 'TEST', 'group': 'PEA', 'newGroup': 'CTO', 'shares': 1, 'pru': 10})
         self.assertEqual({p['group'] for p in self.paper.portfolio(2)['positions']}, {'CTO', 'PEA'})
+
+    def test_virtual_deposits_and_envelopes(self):
+        self.paper.create(2, 1000)
+        data = self.paper.portfolio(2)
+        self.assertEqual((data['depositTotal'], [e['name'] for e in data['envelopes']]), (1000, ['Virtuel']))
+        self.paper.deposit(2, {'group': 'Virtuel', 'amount': 500})
+        with self.assertRaises(ValueError):
+            self.paper.deposit(2, {'group': 'Inconnue', 'amount': 5})
+        data = self.paper.portfolio(2)
+        self.assertEqual((data['account']['cash'], data['depositTotal']), (1500, 1500))
+        self.paper.envelope(2, {'action': 'rename', 'name': 'Virtuel', 'newName': 'Test'})
+        self.assertEqual(self.paper.portfolio(2)['envelopes'], [{'name': 'Test', 'value': 0, 'lines': 0, 'deposits': 1500}])
 
 
 if __name__ == '__main__':

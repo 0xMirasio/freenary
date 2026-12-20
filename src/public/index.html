@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261220-v151"><link rel="stylesheet" href="/themes.css?v=20261220-v136">
+  <link rel="stylesheet" href="/styles.css?v=20261220-v152"><link rel="stylesheet" href="/themes.css?v=20261220-v136">
 </head>
 <body class="portfolio-pages" data-page="real">
   <header class="topbar">
@@ -30,6 +30,7 @@
       <button type="button" data-tab="operation">Ajouter une opération</button>
       <button type="button" data-tab="dividends">Dividendes</button>
       <button type="button" data-tab="review">Historique</button>
+      <button type="button" data-tab="manage">Gestion</button>
     </nav>
 
     <section data-tab-panel="value" id="overview"><article class="card performance-card" id="portfolioPerformance"></article><div id="performanceCharts" class="perf-grid"></div><div id="envelopeChart" class="perf-grid"></div></section>
@@ -48,10 +49,12 @@
       <div class="table-wrap"><table id="positionsTable"><thead><tr><th>Actif</th><th>Compte</th><th><button class="sort-button" data-sort="weight">Répartition <span>↕</span></button></th><th>Parts</th><th>Prix actuel</th><th>PRU</th><th><button class="sort-button" data-sort="value">Valeur <span>↕</span></button></th><th><button class="sort-button" data-sort="totalReturnPercent">Perf. totale <span>↕</span></button></th><th><button class="sort-button" data-sort="totalReturn">Gain total <span>↕</span></button></th><th>Actions</th><th><button class="sort-button" data-sort="variation"><span data-variation-label>Var. 1J</span> <span data-sort-arrow>↕</span></button></th></tr></thead><tbody id="assetRows"></tbody></table></div>
     </div>
     <section id="performanceSummary" class="card performance-summary" aria-label="Bilan des plus et moins-values par enveloppe"></section></section>
-    <section data-tab-panel="operation" hidden>    <section class="card trade-card real-trade-card"><p class="eyebrow">OPÉRATION RÉELLE</p><h2>Ajouter un achat</h2><form id="realTradeForm"><input type="hidden" name="side" value="buy"><label>Enveloppe<input name="group" maxlength="200" placeholder="PEA, CTO…" value="CTO Général" list="groupOptions" required></label><label>Secteur<input name="sector" maxlength="80" placeholder="Actions générales" value="Actions générales" list="sectorOptions"></label><label>ISIN ou ticker<div class="quote-input"><input name="identifier" placeholder="AAPL, AIR.PA, FR…" maxlength="40" required><button id="realQuoteButton" type="button" class="soft-button">Cotation</button></div></label><label>Devise de cotation<select name="currency"><option value="EUR">Euro (EUR €)</option><option value="USD">Dollar américain (USD $)</option></select></label><div id="realFxFields" hidden><label>Taux de conversion · 1 USD = combien d’EUR ?<div class="quote-input"><input name="fxRate" type="number" min="0.00000001" max="1000000" step="any" disabled><button id="realFxButton" type="button" class="soft-button">Taux actuel</button></div></label></div><div class="form-pair"><label>Nombre d’actions<input name="shares" type="number" min="0.00000001" max="1000000000" step="any" required></label><label><span id="realPriceLabel">Prix d’achat par action (€)</span><input name="price" type="number" min="0.00000001" max="1000000000" step="any" required></label></div><p id="realTradeTotal" class="form-help" aria-live="polite"></p><p id="realQuoteStatus" class="form-help" aria-live="polite"></p><button id="realTradeSubmit" class="primary-button" type="submit">Enregistrer l’achat</button></form></section></section>
+    <section data-tab-panel="operation" hidden>    <section class="card trade-card real-trade-card"><p class="eyebrow">OPÉRATION RÉELLE</p><h2>Ajouter un achat</h2><form id="realTradeForm"><input type="hidden" name="side" value="buy"><label>Enveloppe<select name="group" class="envelope-select" required></select></label><label>Secteur<input name="sector" maxlength="80" placeholder="Actions générales" value="Actions générales" list="sectorOptions"></label><label>ISIN ou ticker<div class="quote-input"><input name="identifier" placeholder="AAPL, AIR.PA, FR…" maxlength="40" required><button id="realQuoteButton" type="button" class="soft-button">Cotation</button></div></label><label>Devise de cotation<select name="currency"><option value="EUR">Euro (EUR €)</option><option value="USD">Dollar américain (USD $)</option></select></label><div id="realFxFields" hidden><label>Taux de conversion · 1 USD = combien d’EUR ?<div class="quote-input"><input name="fxRate" type="number" min="0.00000001" max="1000000" step="any" disabled><button id="realFxButton" type="button" class="soft-button">Taux actuel</button></div></label></div><div class="form-pair"><label>Nombre d’actions<input name="shares" type="number" min="0.00000001" max="1000000000" step="any" required></label><label><span id="realPriceLabel">Prix d’achat par action (€)</span><input name="price" type="number" min="0.00000001" max="1000000000" step="any" required></label></div><p id="realTradeTotal" class="form-help" aria-live="polite"></p><p id="realQuoteStatus" class="form-help" aria-live="polite"></p><button id="realTradeSubmit" class="primary-button" type="submit">Enregistrer l’achat</button></form></section>
+    <section class="card trade-card deposit-card"><p class="eyebrow">VERSEMENT</p><h2>Faire un versement</h2><form id="realDepositForm"><label>Enveloppe<select name="group" class="envelope-select" required></select></label><label>Montant versé (EUR €)<input name="amount" type="number" min="0.01" max="1000000000000" step="0.01" required></label><button class="primary-button" type="submit">Enregistrer le versement</button></form></section></section>
     <section data-tab-panel="dividends" hidden>      <article id="dividends" class="card dividends-card"><div class="card-heading"><div><p class="eyebrow">REVENUS PASSIFS</p><h2>Dividendes à venir</h2></div><span class="year-pill" id="dividendPeriod">12 mois</span></div><div class="dividend-total"><span>Revenus identifiés sur 12 mois</span><strong id="dividendTotal">—</strong></div><div id="dividendList" class="dividend-list"></div></article></section>
     <section data-tab-panel="review" hidden>    
     <section class="card paper-table-card operation-history-card"><div class="card-heading"><div><p class="eyebrow">JOURNAL</p><h2>Historique des opérations réelles</h2></div></div><div class="table-wrap"><table><thead><tr><th>Date</th><th>Opération</th><th>Actif / enveloppe</th><th>Quantité</th><th>Prix d’achat / vente</th><th>Montant</th></tr></thead><tbody id="realTradeHistory"></tbody></table></div><nav id="realTradePages" class="history-pagination" aria-label="Pages de l’historique réel"></nav></section></section>
+    <section data-tab-panel="manage" hidden><section class="card paper-table-card"><div class="card-heading"><div><p class="eyebrow">GESTION</p><h2>Mes enveloppes</h2></div></div><div class="table-wrap"><table class="book-table"><thead><tr><th>Enveloppe</th><th>Valeur</th><th>Liquidités</th><th>Versements</th><th>Lignes</th><th>Actions</th></tr></thead><tbody id="envelopeRows"></tbody></table></div></section><article class="card trade-card"><p class="eyebrow">NOUVELLE ENVELOPPE</p><h2>Créer une enveloppe</h2><form id="envelopeCreateForm"><label>Nom<input name="name" maxlength="60" required placeholder="PEA Boursorama"></label><button type="submit" class="primary-button">Créer l’enveloppe →</button></form></article></section>
   </main>
 
   <dialog id="groupDialog" class="group-dialog"><div class="dialog-shell"><header><div><p class="eyebrow" id="dialogEyebrow">DÉTAIL DES COMPTES</p><h2 id="dialogTitle">Vos enveloppes d’investissement</h2><p class="muted" id="dialogSubtitle">Cliquez sur un compte pour ouvrir son tableau de bord.</p></div><button id="closeDialog" class="dialog-close" aria-label="Fermer">×</button></header><div id="dialogGroups" class="dialog-groups"></div></div></dialog>
@@ -67,7 +70,7 @@
       </header>
       <form id="realEditForm">
         <div class="form-pair">
-          <label>Enveloppe<input name="newGroup" maxlength="200" list="groupOptions" placeholder="CTO Général" required></label>
+          <label>Enveloppe<select name="newGroup" class="envelope-select" required></select></label>
           <label>Secteur<input name="sector" maxlength="80" list="sectorOptions" placeholder="Actions générales"></label>
         </div>
         <label>Devise du PRU
@@ -93,6 +96,6 @@
     </div>
   </dialog>
   <div id="toast" class="toast" role="status"></div>
-  <script type="module" src="/shell.js?v=20261220-v151"></script><script type="module" src="/app.js?v=20261220-v151"></script>
+  <script type="module" src="/shell.js?v=20261220-v152"></script><script type="module" src="/app.js?v=20261220-v152"></script>
 </body>
 </html>

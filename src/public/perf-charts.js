@@ -2,7 +2,7 @@
    - a line of the performance (%) since the start of the chosen period, with its highest and lowest points;
    - bars of the performance per day (31 days), month (12 months) or year (up to 20 years).
    Inputs are value histories [{time, value}]; several lines can be drawn for the comparison. */
-import { timeTicks, tickLabel } from '/portfolio-performance.js?v=20261220-v150';
+import { timeTicks, tickLabel, chartOptions, depositSteps, DEPOSIT_COLOR } from '/portfolio-performance.js?v=20261220-v152';
 import { getView, setView, page } from '/ui-state.js?v=20261220-v150';
 
 const cv = name => (window.cssVar ? window.cssVar(name) : '') || '#888';
@@ -77,7 +77,7 @@ function extremes(points) {
   return { high: points[high], low: points[low] };
 }
 
-export function drawLines(svg, tooltip, lines, { markExtremes = false, unit = '%', format = pct } = {}) {
+export function drawLines(svg, tooltip, lines, { markExtremes = false, markHigh = markExtremes, markLow = markExtremes, unit = '%', format = pct, guides = [] } = {}) {
   const w = svg.clientWidth || 900, h = svg.clientHeight || 260;
   svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
   if (tooltip) tooltip.hidden = true;
@@ -87,8 +87,8 @@ export function drawLines(svg, tooltip, lines, { markExtremes = false, unit = '%
     return;
   }
   const all = drawn.flatMap(line => line.points);
+  const values = [...all, ...guides.flatMap(guide => guide.points)].map(point => point.value);
   const t0 = Math.min(...all.map(point => point.time)), t1 = Math.max(...all.map(point => point.time));
-  const values = all.map(point => point.value);
   const min = Math.min(...values, unit === '%' ? 0 : Infinity), max = Math.max(...values, unit === '%' ? 0 : -Infinity);
   const spread = Math.max(max - min, unit === '%' ? .2 : Math.abs(max) * .002, unit === '%' ? 0 : 1);
   const lo = min - spread * .14, hi = max + spread * .14;
@@ -111,11 +111,15 @@ export function drawLines(svg, tooltip, lines, { markExtremes = false, unit = '%
       ? `<polyline points="${path}" fill="none" stroke="${line.color}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`
       : `<circle cx="${x(line.points[0].time)}" cy="${y(line.points[0].value)}" r="4" fill="${line.color}"/>`;
   }
-  if (markExtremes) {
+  // Dashed guides, e.g. cumulated deposits.
+  for (const guide of guides.filter(item => item.points.length > 1)) {
+    html += `<polyline points="${guide.points.map(point => `${x(point.time)},${y(point.value)}`).join(' ')}" fill="none" stroke="${guide.color}" stroke-width="2" stroke-dasharray="6 4" opacity=".85"/>`;
+  }
+  if (markHigh || markLow) {
     // Highest and lowest point of the period: a dotted guide line and the value.
     for (const line of drawn.filter(item => item.points.length > 1)) {
       const { high, low } = extremes(line.points);
-      for (const [point, color, above] of [[high, 'var(--green-ink, #2f7a58)', true], [low, 'var(--red-ink, #c0453b)', false]]) {
+      for (const [point, color, above] of [[high, 'var(--green-ink, #2f7a58)', true], [low, 'var(--red-ink, #c0453b)', false]].filter(([, , above]) => above ? markHigh : markLow)) {
         const px = x(point.time), py = y(point.value);
         const anchor = px > w - pad.r - 90 ? 'end' : px < pad.l + 90 ? 'start' : 'middle';
         html += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${py}" y2="${py}" stroke="${color}" stroke-width="1" stroke-dasharray="2 4" opacity=".75"/>`
@@ -149,7 +153,7 @@ export function drawLines(svg, tooltip, lines, { markExtremes = false, unit = '%
 }
 
 /* ---------- bars of performance per day / month / year ---------- */
-export function drawBars(svg, tooltip, groups, mode) {
+export function drawBars(svg, tooltip, groups, mode, { labels = true } = {}) {
   const w = svg.clientWidth || 900, h = svg.clientHeight || 260;
   svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
   if (tooltip) tooltip.hidden = true;
@@ -181,6 +185,7 @@ export function drawBars(svg, tooltip, groups, mode) {
       const height = Math.max(1, Math.abs(y1 - y0));
       html += `<rect class="perf-bar" data-slot="${index}" x="${left + 1}" y="${Math.min(y0, y1)}" width="${Math.max(1, width - 2)}" height="${height}" rx="2" fill="${color}" opacity=".9"/>`;
       // The % of every bar, small, above a rise and below a fall, in the bar's colour.
+      if (!labels) return;
       const rounded = Math.abs(bar.value) >= 10 ? Math.round(bar.value) : Math.round(bar.value * 10) / 10;
       const text = rounded === 0 ? '0%' : `${rounded > 0 ? '+' : ''}${decimal.format(rounded)}%`;
       const size = Math.max(7, Math.min(10, width / 2.6));
@@ -217,19 +222,22 @@ export function mountPerformanceCharts(container, { markExtremes = true, initial
   const periodOptions = Object.fromEntries(Object.entries(PERIODS).map(([key, period]) => [key, period.label]));
   container.innerHTML = `
     ${showLine ? `<article class="card perf-card"><div class="card-heading"><div><p class="eyebrow">PERFORMANCE</p><h2>Évolution de la performance</h2></div><div class="chart-legend perf-legend"></div></div>
-      ${tabs(periodOptions, range, 'Période de la performance')}
+      ${tabs(periodOptions, range, 'Période de la performance')}<div class="line-options"></div>
       <div class="chart-wrap perf-wrap"><svg class="perf-line" role="img" aria-label="Évolution de la performance en pourcentage"></svg><div class="chart-tooltip perf-tooltip" hidden></div></div></article>` : ''}
     <article class="card perf-card"><div class="card-heading"><div><p class="eyebrow">PERFORMANCE PAR PÉRIODE</p><h2>Jours, mois et années</h2></div><div class="chart-legend perf-legend"></div></div>
-      ${tabs({ D: 'D', M: 'M', Y: 'Y' }, mode, 'Découpage de la performance')}
+      ${tabs({ D: 'D', M: 'M', Y: 'Y' }, mode, 'Découpage de la performance')}<div class="bar-options"></div>
       <div class="chart-wrap perf-wrap"><svg class="perf-bars" role="img" aria-label="Performance par jour, mois ou année"></svg><div class="chart-tooltip perf-tooltip" hidden></div></div></article>`;
   const [lineCard, barCard] = showLine ? container.querySelectorAll('.perf-card') : [null, container.querySelector('.perf-card')];
+  const lineOptions = lineCard ? chartOptions(lineCard.querySelector('.line-options'), `${viewKey}.lineOptions`, [{ id: 'high', label: 'Plus haut' }, { id: 'low', label: 'Plus bas' }], () => draw()) : {};
+  const barOptions = chartOptions(barCard.querySelector('.bar-options'), `${viewKey}.barOptions`, [{ id: 'labels', label: 'Texte %' }], () => draw());
   function draw() {
     const legend = lines.length > 1 ? lines.map(line => `<span><i class="legend-dot" style="background:${line.color}"></i> ${escape(line.name)}</span>`).join('') : '';
     container.querySelectorAll('.perf-legend').forEach(node => { node.innerHTML = legend; });
     if (lineCard) drawLines(lineCard.querySelector('svg'), lineCard.querySelector('.perf-tooltip'),
-      lines.map(line => ({ ...line, points: performanceSeries(line.series, range) })), { markExtremes: markExtremes && lines.length === 1 });
+      lines.map(line => ({ ...line, points: performanceSeries(line.series, range) })),
+      { markHigh: markExtremes && lines.length === 1 && lineOptions.high, markLow: markExtremes && lines.length === 1 && lineOptions.low });
     drawBars(barCard.querySelector('svg'), barCard.querySelector('.perf-tooltip'),
-      lines.map(line => ({ ...line, bars: bucketPerformance(line.series, mode) })), mode);
+      lines.map(line => ({ ...line, bars: bucketPerformance(line.series, mode) })), mode, { labels: barOptions.labels });
   }
   container.addEventListener('click', event => {
     const button = event.target.closest('.perf-tabs button[data-key]');
@@ -252,14 +260,17 @@ const euroFull = new Intl.NumberFormat(LOCALE_, { style: 'currency', currency: '
 /** update(accountSeries) takes {envelope: [{time, value}]}. The chosen envelopes, measure and period are saved. */
 export function mountEnvelopeChart(container, { viewKey = `${page}.envelopes` } = {}) {
   let range = getView(`${viewKey}.range`, '1m', PERIODS), measure = getView(`${viewKey}.measure`, 'value', ['value', 'performance']);
-  let chosen = getView(`${viewKey}.chosen`, null), groups = {};
+  let chosen = getView(`${viewKey}.chosen`, null), groups = {}, deposits = [];
   const periodOptions = Object.fromEntries(Object.entries(PERIODS).map(([key, period]) => [key, period.label]));
   container.innerHTML = `<article class="card perf-card envelope-card"><div class="card-heading"><div><p class="eyebrow">PAR ENVELOPPE</p><h2>Valorisation et performance</h2></div></div>
     ${tabs(periodOptions, range, 'Période par enveloppe')}
     <div class="envelope-tools"><div class="book-chips envelope-chips" role="group" aria-label="Enveloppes affichées"></div>
       <div class="range-tabs perf-tabs envelope-measure" role="group" aria-label="Mesure"><button type="button" data-measure="value">Valeur</button><button type="button" data-measure="performance">Performance</button></div></div>
+    <div class="envelope-options"></div>
     <div class="chart-wrap perf-wrap"><svg class="perf-line" role="img" aria-label="Évolution par enveloppe"></svg><div class="chart-tooltip perf-tooltip" hidden></div></div></article>`;
   const card = container.querySelector('.envelope-card'), svg = card.querySelector('svg'), tooltip = card.querySelector('.perf-tooltip');
+  const options = chartOptions(card.querySelector('.envelope-options'), `${viewKey}.options`,
+    [{ id: 'high', label: 'Plus haut' }, { id: 'low', label: 'Plus bas' }, { id: 'deposits', label: 'Versements' }], () => draw());
   const names = () => Object.keys(groups).sort((a, b) => a.localeCompare(b));
   const colorOf = name => ENVELOPE_COLORS[names().indexOf(name) % ENVELOPE_COLORS.length];
   const active = () => names().filter(name => !chosen || chosen.includes(name));
@@ -279,9 +290,14 @@ export function mountEnvelopeChart(container, { viewKey = `${page}.envelopes` } 
         : series.filter(point => point.time >= start && Number.isFinite(point.value));
       return { name, color: colorOf(name), points };
     });
+    const single = lines.length === 1;
+    // In value, each envelope's cumulated deposits as a dashed line of its colour.
+    const now = Math.max(...lines.flatMap(line => line.points.map(point => point.time)), start);
+    const guides = measure === 'value' && options.deposits ? lines.map(line => ({ color: line.color,
+      points: depositSteps(deposits.filter(item => item.group === line.name), line.points[0]?.time ?? start, now) })) : [];
     drawLines(svg, tooltip, lines, measure === 'performance'
-      ? { markExtremes: lines.length === 1 }
-      : { unit: '€', format: value => euroFull.format(value), markExtremes: lines.length === 1 });
+      ? { markHigh: single && options.high, markLow: single && options.low }
+      : { unit: '€', format: value => euroFull.format(value), markHigh: single && options.high, markLow: single && options.low, guides });
   }
   card.addEventListener('click', event => {
     const chip = event.target.closest('[data-envelope]');
@@ -303,5 +319,5 @@ export function mountEnvelopeChart(container, { viewKey = `${page}.envelopes` } 
     }
   });
   new ResizeObserver(() => draw()).observe(svg);
-  return { update(next) { groups = Object.fromEntries(Object.entries(next || {}).filter(([, series]) => series?.length)); if (chosen && !chosen.some(name => name in groups)) chosen = null; draw(); } };
+  return { update(next, nextDeposits = []) { groups = Object.fromEntries(Object.entries(next || {}).filter(([, series]) => series?.length)); deposits = nextDeposits; if (chosen && !chosen.some(name => name in groups)) chosen = null; draw(); } };
 }

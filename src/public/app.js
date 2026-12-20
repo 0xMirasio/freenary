@@ -1,5 +1,5 @@
-import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v150';
-import { mountPerformanceCharts, mountEnvelopeChart } from '/perf-charts.js?v=20261220-v151';
+import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v152';
+import { mountPerformanceCharts, mountEnvelopeChart } from '/perf-charts.js?v=20261220-v152';
 import { createPositionTable } from '/positions.js?v=20261220-v150';
 import { nativePriceOnlyMarkup } from '/quotes.js?v=20261202-shared-performance';
 import { renderPerformanceSummary } from '/stats.js?v=20261220-v141';
@@ -103,6 +103,47 @@ cashForm.addEventListener('submit',async event=>{
   } finally { button.disabled=false; }
 });
 
+/* ---------- envelopes and deposits (v1.5.2): an operation needs an existing envelope, a purchase its cash ---------- */
+const envelopeEuro = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { style: 'currency', currency: 'EUR', maximumFractionDigits: 2 });
+function fillEnvelopeSelects(extra) {
+  const names=(portfolio?.envelopes||[]).map(envelope=>envelope.name);
+  if(extra&&!names.includes(extra))names.push(extra);
+  for(const select of document.querySelectorAll('.envelope-select')){
+    const current=select.value;
+    select.replaceChildren(...names.map(name=>new Option(name,name)));
+    if(names.includes(current))select.value=current;
+  }
+}
+function renderEnvelopes() {
+  fillEnvelopeSelects();
+  $('#envelopeRows').innerHTML=(portfolio.envelopes||[]).map(envelope=>`<tr><td><strong>${escapeHtml(envelope.name)}</strong></td><td>${envelopeEuro.format(envelope.value)}</td><td>${envelopeEuro.format(envelope.cash)}</td><td>${envelopeEuro.format(envelope.deposits)}</td><td>${envelope.lines}</td><td><div class="position-row-actions"><button type="button" class="soft-button" data-envelope-rename="${escapeHtml(envelope.name)}">Renommer</button><button type="button" class="soft-button" data-envelope-delete="${escapeHtml(envelope.name)}">Supprimer</button></div></td></tr>`).join('')||'<tr><td colspan="6" class="empty-paper">Aucune enveloppe.</td></tr>';
+}
+async function postPortfolio(path, body) {
+  const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(response.status===401){location.replace('/auth.html');return;}
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.error||'Opération impossible');
+  portfolio=data; render(); return data;
+}
+$('#realDepositForm').addEventListener('submit',async event=>{
+  event.preventDefault();const form=event.currentTarget,button=form.querySelector('button[type="submit"]');button.disabled=true;
+  try{await postPortfolio('/api/portfolio/deposit',{group:form.elements.group.value,amount:form.elements.amount.value});form.elements.amount.value='';toast('Versement enregistré');}
+  catch(error){toast(error.message);} finally{button.disabled=false;}
+});
+$('#envelopeCreateForm').addEventListener('submit',async event=>{
+  event.preventDefault();const form=event.currentTarget;
+  try{await postPortfolio('/api/portfolio/envelope',{action:'create',name:form.elements.name.value});toast(`Enveloppe « ${form.elements.name.value.trim()} » créée`);form.reset();}
+  catch(error){toast(error.message);}
+});
+$('#envelopeRows').addEventListener('click',async event=>{
+  const button=event.target.closest('button');if(!button)return;
+  const name=button.dataset.envelopeRename??button.dataset.envelopeDelete;
+  try{
+    if(button.dataset.envelopeRename!==undefined){const next=window.prompt('Nouveau nom de l’enveloppe',name);if(next===null||next.trim()===name)return;await postPortfolio('/api/portfolio/envelope',{action:'rename',name,newName:next});toast('Enveloppe renommée');}
+    else{if(!window.confirm(`Supprimer l’enveloppe « ${name} » ?`))return;await postPortfolio('/api/portfolio/envelope',{action:'delete',name});toast('Enveloppe supprimée');}
+  }catch(error){toast(error.message);}
+});
+
 const pageSize=50;
 let realHistoryPage=1, realSellPosition=null, realQuoteName='', realQuoteTimer;
 async function api(path) {
@@ -160,7 +201,8 @@ function openRealEdit(asset) {
   const averageEur=position.reduce((total,row)=>total+row.shares*row.pruEur,0)/shares;
   const usd=asset.pruQuoteCurrency==='USD';
   const averageUsd=usd?position.reduce((total,row)=>total+row.shares*row.pruQuote,0)/shares:null;
-  editForm.elements.newGroup.value=asset.group||'CTO Général';
+  fillEnvelopeSelects(asset.group);
+  editForm.elements.newGroup.value=asset.group;
   editForm.elements.sector.value=asset.sector||'Actions générales';
   editForm.elements.shares.value=shares;
   editForm.elements.currency.value=usd?'USD':'EUR';
@@ -262,7 +304,8 @@ function render() {
   $('#resetGraphButton').disabled = false;
   performance.update(portfolio);
   performanceCharts.update([{ name: 'Réel', color: '#839ef6', series: portfolio.series || [] }]);
-  envelopeChart.update(portfolio.accountSeries || {});
+  envelopeChart.update(portfolio.accountSeries || {}, portfolio.deposits || []);
+  renderEnvelopes();
   $('#updatedAt').textContent=new Date(portfolio.updatedAt).toLocaleTimeString((globalThis.LOCALE||'fr-FR'),{hour:'2-digit',minute:'2-digit'});
   $('#sourceName').textContent=`Source CSV · ${portfolio.sourceName}`;
   $('#showIssues').hidden=!portfolio.issues.length;

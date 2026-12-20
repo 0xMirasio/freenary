@@ -24,6 +24,7 @@ from account import SCHEMA as ACCOUNT_SCHEMA, AccountService, migrate as migrate
 from news import SCHEMA as NEWS_SCHEMA, NewsService, migrate as migrate_news
 from paper import CASH_CURRENCIES, CASH_IDS, PAPER_SCHEMA, PaperService, compare_many, compare_series, identifier_value, positive_number, migrate_paper
 import backup
+import envelopes
 from view_state import SCHEMA as VIEW_SCHEMA, ViewStateService
 from contextlib import closing
 from trading import SCHEMA as TRADING_SCHEMA, TradingService
@@ -124,6 +125,8 @@ def init_state():
         db.executescript(NEWS_SCHEMA)
         db.executescript(ACCOUNT_SCHEMA)
         db.executescript(VIEW_SCHEMA)
+        db.executescript(envelopes.SCHEMA)
+        envelopes.migrate(db, lambda uid: csv_groups((db.execute("SELECT csv_text FROM portfolios WHERE user_id=?", (uid,)).fetchone() or [""])[0]))
         migrate_account(db)
         migrate_news(db)
         migrate_paper(db)
@@ -535,10 +538,119 @@ def save_import(user_id, text, filename):
     with db_connect() as db:
         db.execute("INSERT INTO portfolios(user_id,csv_text,filename,updated_at) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET csv_text=excluded.csv_text,filename=excluded.filename,updated_at=excluded.updated_at",
                    (user_id, text, filename[:200], int(time.time())))
+        for group in csv_groups(text):  # an imported CSV brings its envelopes
+            envelopes.ensure(db, "real", user_id, group)
     return target
 
 
 EMPTY_PORTFOLIO_CSV = "ISIN;groups_name;total_share;PRU;name;currency\n"
+
+
+def csv_groups(text):
+    """Envelopes named in a portfolio CSV."""
+    try:
+        return {row["group"].strip() for row in parse_csv_text(text or "")[0] if row["group"].strip()}
+    except (ValueError, KeyError):
+        return set()
+
+
+def store_csv(user_id, fields, records, dialect, source_name, db=None, extra=None):
+    """Save the edited CSV of the real portfolio (and run extra(db) in the same transaction)."""
+    text = serialize_portfolio_csv(fields, records, dialect)
+    def write(db):
+        db.execute("INSERT INTO portfolios(user_id,csv_text,filename,updated_at) VALUES(?,?,?,?) "
+                   "ON CONFLICT(user_id) DO UPDATE SET csv_text=excluded.csv_text,updated_at=excluded.updated_at",
+                   (user_id, text, source_name, int(time.time())))
+        if extra:
+            extra(db)
+    if db is not None:
+        write(db)
+    else:
+        with db_connect() as connection:
+            write(connection)
+    forget_portfolio_cache(user_id)
+
+
+def forget_portfolio_cache(user_id):
+    imported = IMPORTS / f"user_{user_id}.csv"
+    with CACHE_LOCK:
+        CACHE.pop(str(imported), None)
+        CACHE.pop(str(DEFAULT_CSV), None)
+
+
+def real_cash(fields, records, group):
+    """EUR and USD liquidity of one envelope in the CSV."""
+    id_key, group_key, shares_key, _, _ = cash_columns(fields)
+    totals = {"EUR": 0.0, "USD": 0.0}
+    if not (id_key and group_key and shares_key):
+        return totals
+    for record in records:
+        identifier = str(record.get(id_key) or "").strip().upper()
+        if identifier in CASH_CURRENCIES and str(record.get(group_key) or "").strip() == group:
+            totals[CASH_CURRENCIES[identifier]] += float(str(record.get(shares_key) or "0").replace(",", ".") or 0)
+    return totals
+
+
+def real_deposit(user_id, data):
+    amount = positive_number(data.get("amount"), "Montant du versement")
+    with portfolio_lock(user_id):
+        with db_connect() as db:
+            group = envelopes.require(db, "real", user_id, data.get("group"))
+        source = source_for(user_id)
+        source_name = source.name if source else "portfolio.csv"
+        fields, records, dialect = portfolio_csv_records(source.read_text(encoding="utf-8-sig") if source else EMPTY_PORTFOLIO_CSV)
+        change_cash_row(fields, records, "LIQUIDITY_EURO", group, amount, add=True)
+        with db_connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            store_csv(user_id, fields, records, dialect, source_name, db,
+                      lambda db: envelopes.record_deposit(db, "real", user_id, group, amount))
+
+
+def real_envelope(user_id, data):
+    action = data.get("action")
+    with portfolio_lock(user_id):
+        with db_connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if action == "create":
+                return envelopes.create(db, "real", user_id, data.get("name"))
+            name = envelopes.require(db, "real", user_id, data.get("name"))
+            source = source_for(user_id)
+            fields, records, dialect = portfolio_csv_records(source.read_text(encoding="utf-8-sig") if source else EMPTY_PORTFOLIO_CSV)
+            _, group_key, shares_key, _, _ = cash_columns(fields)
+            rows = [r for r in records if group_key and str(r.get(group_key) or "").strip() == name]
+            if action == "delete":
+                if any(float(str(r.get(shares_key) or "0").replace(",", ".") or 0) > 1e-9 for r in rows):
+                    raise ValueError(f"L’enveloppe « {name} » contient encore des positions ou des liquidités : videz-la d’abord.")
+                db.execute("DELETE FROM real_envelopes WHERE user_id=? AND name=?", (user_id, name))
+                return None
+            if action != "rename":
+                raise ValueError("Action d’enveloppe inconnue.")
+            new = envelopes.envelope_name(data.get("newName"))
+            if new != name and any(other.casefold() == new.casefold() and other != name for other in envelopes.names(db, "real", user_id)):
+                raise ValueError(f"L’enveloppe « {new} » existe déjà.")
+            for record in rows:
+                record[group_key] = new
+            envelopes.rename_rows(db, "real", user_id, name, new)
+            if source is not None:
+                store_csv(user_id, fields, records, dialect, source.name, db)
+            return new
+
+
+def real_view(user_id, force=False):
+    """The real portfolio with its envelopes and deposits (read at each request, not cached)."""
+    portfolio = build_portfolio(user_id, force)
+    with db_connect() as db:
+        deposits = envelopes.deposits(db, "real", user_id)
+        names = envelopes.names(db, "real", user_id)
+    assets = portfolio.get("assets", [])
+    rows = []
+    for name in names:
+        mine = [a for a in assets if a.get("group") == name]
+        rows.append({"name": name, "value": sum(a["value"] for a in mine if a.get("value") is not None),
+                     "cash": sum(a["value"] for a in mine if a.get("isCash") and a.get("value") is not None),
+                     "lines": sum(1 for a in mine if not a.get("isCash")),
+                     "deposits": sum(d["amount"] for d in deposits if d["group"] == name)})
+    return {**portfolio, "envelopes": rows, "deposits": deposits, "depositTotal": sum(d["amount"] for d in deposits)}
 
 
 def portfolio_csv_records(text):
@@ -640,6 +752,8 @@ def set_real_cash(user_id, data):
         raise ValueError("Indiquez une enveloppe et une devise (EUR ou USD).")
     amount = positive_number(data.get("amount"), "Montant des liquidités", allow_zero=True)
     with portfolio_lock(user_id):
+        with db_connect() as db:
+            group = envelopes.require(db, "real", user_id, group)
         source = source_for(user_id)
         source_name = source.name if source else "portfolio.csv"
         text = source.read_text(encoding="utf-8-sig") if source else EMPTY_PORTFOLIO_CSV
@@ -662,8 +776,9 @@ def real_trade(user_id, data):
         raise ValueError("Indiquez un ticker ou un ISIN valide.")
     group = str(data.get("group") or "").strip()[:200]
     side = data.get("side")
-    if not group and side == "buy":
-        group = DEFAULT_GROUP
+    if side == "buy":
+        with db_connect() as db:
+            group = envelopes.require(db, "real", user_id, group)
     if not group or side not in ("buy", "sell", "edit"):
         raise ValueError("Indiquez une enveloppe et une opération valide.")
     shares = float(str(data.get("shares") or "").replace(",", "."))
@@ -690,6 +805,9 @@ def real_trade(user_id, data):
                    and (norm(r).get("groups_name") or norm(r).get("group_name") or norm(r).get("group") or "") == group]
         sector = " ".join(str(data.get("sector") or "").split())[:80]
         new_group = " ".join(str(data.get("newGroup") or "").split())[:200] or group
+        if side == "edit" and new_group != group:
+            with db_connect() as db:
+                new_group = envelopes.require(db, "real", user_id, new_group)
         if side == "edit" and new_group != group and any(
                 (norm(r).get("isin") or norm(r).get("indicatif") or norm(r).get("identifier") or "").upper() == identifier
                 and (norm(r).get("groups_name") or norm(r).get("group_name") or norm(r).get("group") or "") == new_group for r in records):
@@ -738,6 +856,15 @@ def real_trade(user_id, data):
                     raise ValueError("Quantité totale trop élevée.")
                 avg_eur = (cost_eur + price_eur * shares) / new_shares
                 native_pru = f"€{avg_eur:.8f}"
+                # A purchase is paid with the envelope's liquidity: dollars first for a dollar purchase, then euros.
+                cash = real_cash(fieldnames, records, group)
+                from_usd = min(cash["USD"], shares * original_price) if currency == "USD" else 0.0
+                from_eur = price_eur * shares - from_usd * rate
+                if from_eur > cash["EUR"] + 1e-6:
+                    raise ValueError(f"Liquidités insuffisantes dans « {group} » ({cash['EUR']:.2f} € disponibles pour {from_eur:.2f} €). Faites d’abord un versement.")
+                if from_usd:
+                    change_cash_row(fieldnames, records, "LIQUIDITY_USD", group, -from_usd, add=True)
+                change_cash_row(fieldnames, records, "LIQUIDITY_EURO", group, -from_eur, add=True)
             for index,record in enumerate(matches):
                 if index: records.remove(record)
             if matches:
@@ -1483,7 +1610,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             try:
                 force = parse_qs(parsed.query).get("refresh", ["0"])[0] == "1"
-                return self.send_json(200, build_portfolio(user["id"], force))
+                return self.send_json(200, real_view(user["id"], force))
             except Exception as error:
                 return self.send_json(500, {"error": str(error)})
         if parsed.path in {"/", "/index.html", "/trading.html", "/virtuel.html", "/comparaison.html"} and not self.current_user():
@@ -1526,6 +1653,31 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ValueError("Données invalides.")
                 identifier = trading_service.watch(user["id"], data.get("identifier"), data.get("remove") is True)
                 return self.send_json(200, {"identifier": identifier})
+            if parsed.path in {"/api/portfolio/deposit", "/api/portfolio/envelope"}:
+                user = self.require_user()
+                if not user:
+                    return
+                data = self.json_body()
+                if not isinstance(data, dict):
+                    raise ValueError("Données invalides.")
+                if parsed.path.endswith("/deposit"):
+                    real_deposit(user["id"], data)
+                else:
+                    real_envelope(user["id"], data)
+                return self.send_json(200, real_view(user["id"], True))
+            if parsed.path in {"/api/virtual/deposit", "/api/virtual/envelope"}:
+                user = self.require_user()
+                if not user:
+                    return
+                data = self.json_body()
+                if not isinstance(data, dict):
+                    raise ValueError("Données invalides.")
+                key = paper_service.resolve(user["id"], data.get("portfolio"))
+                if parsed.path.endswith("/deposit"):
+                    paper_service.deposit(key, data)
+                else:
+                    paper_service.envelope(key, data)
+                return self.send_json(200, {"ok": True})
             if parsed.path == "/api/portfolio/cash/remove":
                 user = self.require_user()
                 if not user:
@@ -1534,7 +1686,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if not isinstance(data, dict):
                     raise ValueError("Données invalides.")
                 remove_real_cash(user["id"], data)
-                return self.send_json(200, build_portfolio(user["id"], True))
+                return self.send_json(200, real_view(user["id"], True))
             if parsed.path == "/api/portfolio/cash/set":
                 user = self.require_user()
                 if not user:
@@ -1543,7 +1695,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if not isinstance(data, dict):
                     raise ValueError("Données invalides.")
                 set_real_cash(user["id"], data)
-                return self.send_json(200, build_portfolio(user["id"], True))
+                return self.send_json(200, real_view(user["id"], True))
             if parsed.path in {"/api/portfolio/trade", "/api/portfolio/position/edit"}:
                 user = self.require_user()
                 if not user:
@@ -1556,7 +1708,7 @@ class Handler(SimpleHTTPRequestHandler):
                 elif data.get("side") not in {"buy", "sell"}:
                     raise ValueError("Indiquez un achat ou une vente.")
                 real_trade(user["id"], data)
-                return self.send_json(200, build_portfolio(user["id"], True))
+                return self.send_json(200, real_view(user["id"], True))
             if parsed.path in {"/api/virtual/reset-graph", "/api/virtual/reset-simulation", "/api/virtual/position/edit", "/api/virtual/position/sell", "/api/virtual/cash"}:
                 user = self.require_user()
                 if not user:
@@ -1673,7 +1825,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json(400, {"error": "CSV invalide", "details": errors})
                 with portfolio_lock(user["id"]):
                     target = save_import(user["id"], text, self.headers.get("X-Filename", "portfolio.csv"))
-                    portfolio = build_portfolio(user["id"], True)
+                    portfolio = real_view(user["id"], True)
                 return self.send_json(200, {"imported": len(rows), "portfolio": portfolio, "issues": portfolio["issues"], "sourceName": target.name})
             return self.send_json(404, {"error": "Not found"})
         except (ValueError, json.JSONDecodeError) as error:

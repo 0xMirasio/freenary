@@ -56,6 +56,44 @@ export function tickLabel(time, format) {
   return dateLabel.format(date);
 }
 
+export const DEPOSIT_COLOR = '#2f6fe4';
+
+/** Small toggles under a chart title (Plus haut, Plus bas, Versements…), saved in the view state. */
+export function chartOptions(host, viewKey, options, onChange) {
+  const state = Object.fromEntries(options.map(option => [option.id, getView(`${viewKey}.${option.id}`, option.on ?? true, [true, false])]));
+  host.classList.add('chart-options');
+  host.innerHTML = options.map(option => `<button type="button" data-option="${option.id}" aria-pressed="${state[option.id]}">${option.label}</button>`).join('');
+  host.addEventListener('click', event => {
+    const button = event.target.closest('[data-option]');
+    if (!button) return;
+    const id = button.dataset.option;
+    state[id] = !state[id];
+    button.setAttribute('aria-pressed', String(state[id]));
+    setView(`${viewKey}.${id}`, state[id]);
+    onChange();
+  });
+  return state;
+}
+
+/** Cumulated deposits as a step line between start and end: [{time, value}] (empty when nothing was deposited). */
+export function depositSteps(deposits, start, end) {
+  const sorted = (deposits || []).filter(item => Number.isFinite(item.amount)).sort((a, b) => a.time - b.time);
+  if (!sorted.length || end < sorted[0].time) return [];
+  let total = 0;
+  const points = [];
+  for (const item of sorted) {
+    if (item.time <= start) { total += item.amount; continue; }
+    if (item.time > end) break;
+    if (!points.length) points.push({ time: start, value: total });
+    points.push({ time: item.time, value: total });
+    total += item.amount;
+    points.push({ time: item.time, value: total });
+  }
+  if (!points.length) points.push({ time: Math.max(start, sorted[0].time), value: total });
+  points.push({ time: end, value: total });
+  return points;
+}
+
 export function mountPortfolioPerformance(container, {
   fractionDigits = 0,
   resetId = 'resetGraphButton',
@@ -66,7 +104,7 @@ export function mountPortfolioPerformance(container, {
   const signedEuro = value => Number.isFinite(value) ? `${value >= 0 ? '+' : '−'}${euro.format(Math.abs(value))}` : '—';
   const percent = value => Number.isFinite(value) ? `${value >= 0 ? '+' : ''}${decimal.format(value)} %` : '—';
   let selected = getView(`${viewKey}.range`, '1d', periods); // the period the user left this chart on
-  let observations = [];
+  let observations = [], deposits = [];
 
   container.innerHTML = `
     <div class="card-topline"><span class="card-label">DASHBOARD</span></div>
@@ -78,6 +116,10 @@ export function mountPortfolioPerformance(container, {
     <div class="latent-summary">
       <span>Plus-value latente totale</span><strong id="latentGain">—</strong><small id="latentPercent">—</small>
     </div>
+    <div class="latent-summary deposit-summary">
+      <span>Versements</span><strong id="depositTotal">—</strong><small id="depositGap">—</small>
+    </div>
+    <div class="value-options"></div>
     <div class="chart-wrap">
       <svg id="mainChart" role="img" aria-label="Évolution du portefeuille"></svg>
       <div id="chartTooltip" class="chart-tooltip" hidden><strong></strong><span></span></div>
@@ -93,6 +135,8 @@ export function mountPortfolioPerformance(container, {
   const tooltip = find('chartTooltip');
   const tabs = find('rangeTabs');
   const reset = container.querySelector('.chart-actions button');
+  const options = chartOptions(container.querySelector('.value-options'), `${viewKey}.options`, [
+    { id: 'high', label: 'Plus haut' }, { id: 'low', label: 'Plus bas' }, { id: 'deposits', label: 'Versements' }], () => draw());
   reset.id = resetId;
 
   function draw() {
@@ -127,8 +171,10 @@ export function mountPortfolioPerformance(container, {
       return;
     }
     const pad = {t: 18, r: 8, b: 25, l: 64};
+    // The blue line of cumulated deposits, so the gap between value and money put in shows.
+    const steps = options.deposits ? depositSteps(deposits, points[0].time, points.at(-1).time) : [];
     let min = Infinity, max = -Infinity;
-    for (const point of points) {
+    for (const point of [...points, ...steps]) {
       min = Math.min(min, point.value);
       max = Math.max(max, point.value);
     }
@@ -156,7 +202,8 @@ export function mountPortfolioPerformance(container, {
     // Highest and lowest value of the period, with a dotted guide line.
     let high = 0, low = 0;
     points.forEach((point, i) => { if (point.value > points[high].value) high = i; if (point.value < points[low].value) low = i; });
-    const marks = high === low ? '' : [[high, 'var(--green-ink, #2f7a58)', 'Plus haut', true], [low, 'var(--red-ink, #c0453b)', 'Plus bas', false]].map(([i, color, name, above]) => {
+    const shown = [[high, 'var(--green-ink, #2f7a58)', 'Plus haut', true, options.high], [low, 'var(--red-ink, #c0453b)', 'Plus bas', false, options.low]].filter(mark => mark[4]);
+    const marks = high === low ? '' : shown.map(([i, color, name, above]) => {
       const px = x(i), py = y(points[i].value), anchor = px > w - pad.r - 110 ? 'end' : px < pad.l + 110 ? 'start' : 'middle';
       return `<line x1="${pad.l}" x2="${w - pad.r}" y1="${py}" y2="${py}" stroke="${color}" stroke-width="1" stroke-dasharray="2 4" opacity=".75"/><circle cx="${px}" cy="${py}" r="4" fill="${color}" stroke="${cv('--paper')}" stroke-width="2"/><text x="${px}" y="${above ? py - 9 : py + 17}" text-anchor="${anchor}" fill="${color}" font-size="11" font-weight="700"><tspan>${name}</tspan> ${euro.format(points[i].value)}</text>`;
     }).join('');
@@ -164,6 +211,7 @@ export function mountPortfolioPerformance(container, {
       <defs><linearGradient id="portfolioChartArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eaa65b" stop-opacity=".24"/><stop offset="1" stop-color="#eaa65b" stop-opacity="0"/></linearGradient></defs>
       ${grid}<polygon points="${area}" fill="url(#portfolioChartArea)"/>
       <polyline points="${path}" fill="none" stroke="#e89d4c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>${marks}
+      ${steps.length ? `<polyline points="${steps.map(point => `${xt(point.time)},${y(point.value)}`).join(' ')}" fill="none" stroke="${DEPOSIT_COLOR}" stroke-width="2" stroke-dasharray="6 4"/>` : ''}
       <line id="hoverLine" visibility="hidden" y1="${pad.t}" y2="${h - pad.b}" stroke="#d59c59" stroke-dasharray="3 3"/>
       <circle id="hoverDot" visibility="hidden" r="4" fill="#e89d4c" stroke="${cv('--paper')}" stroke-width="2"/>
       ${dates}<rect id="chartHit" x="${pad.l}" y="${pad.t}" width="${w - pad.l - pad.r}" height="${h - pad.t - pad.b}" fill="transparent"/>`;
@@ -209,8 +257,14 @@ export function mountPortfolioPerformance(container, {
   new ResizeObserver(draw).observe(svg);
 
   return {
-    update({series = [], value, latentGain, latentGainPercent}) {
+    update({series = [], value, latentGain, latentGainPercent, deposits: depositList = [], depositTotal = 0}) {
       observations = series;
+      deposits = depositList;
+      find('depositTotal').textContent = euro.format(depositTotal || 0);
+      const gap = Number.isFinite(value) ? value - (depositTotal || 0) : NaN;
+      find('depositGap').textContent = depositTotal ? `écart ${signedEuro(gap)}` : '—';
+      find('depositGap').classList.toggle('positive', depositTotal > 0 && gap >= 0);
+      find('depositGap').classList.toggle('negative', depositTotal > 0 && gap < 0);
       find('totalValue').textContent = Number.isFinite(value) ? euro.format(value) : '—';
       const gain = find('latentGain'), rate = find('latentPercent');
       gain.textContent = signedEuro(latentGain);

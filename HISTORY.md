@@ -65,3 +65,15 @@ Dashboard (real and virtual): under "Performance par période", a chart "Par env
 performance (%) of each envelope over 1J/7J/1M/3M/6M/YTD/Tout. Envelopes are toggled with chips and can be
 overlaid; envelopes, measure and period are kept in the view state. Real envelope histories only use complete
 snapshots (no false drop from an old partial one); virtual envelopes count positions only (cash has no envelope).
+
+## 1.5.2
+
+Envelopes and deposits. Envelopes are managed in "Gestion" (real: new tab; virtual: per displayed portfolio): create,
+rename (positions, journal, deposits and history follow), delete when empty. Existing envelopes were created from the
+data (real: CTO DEGIRO, CTO REVOLUT, PEA Fortuneo; virtual: "Virtuel" in each portfolio); an imported CSV brings its
+envelopes. Operations and deposits require an existing envelope (chosen in a list). A real purchase is now paid with
+its envelope's cash (dollars first for a dollar purchase) and refused without enough cash: "Faire un versement" (under
+"Ajouter un achat", real and virtual) credits an envelope and is recorded. Existing data starts at 0 € deposited; a new
+virtual portfolio records its initial capital as a deposit. Dashboard: total deposits and value − deposits gap, a blue
+dashed line of cumulated deposits on the value chart and per envelope, and small toggles on the charts (Plus haut,
+Plus bas, Versements, Texte %), kept in the view state.

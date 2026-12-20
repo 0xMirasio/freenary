@@ -148,6 +148,7 @@ class BookTests(unittest.TestCase):
             db.execute("INSERT INTO portfolios VALUES(2,'ISIN;groups_name;total_share;PRU;sector\nFR0000120271;CTO Degiro;3;50;Neoclouds\nLIQUIDITY_EURO;CTO Degiro;10;1;\n','pf.csv',1)")
         self.call('/api/virtual/portfolios/create', {'name': 'A', 'initialCash': 1000})
         other = self.call('/api/virtual/portfolios/create', {'name': 'B', 'initialCash': 1000})[1]['portfolio']
+        self.call('/api/virtual/envelope', {'portfolio': other, 'action': 'create', 'name': 'PEA Test'})
         self.call('/api/virtual/trade', {'portfolio': other, 'identifier': 'NVDA', 'side': 'buy', 'shares': 1, 'price': 10, 'group': 'PEA Test', 'sector': 'Semi-conducteurs'})
         status, data = self.call('/api/suggestions')
         self.assertEqual(status, 200)
