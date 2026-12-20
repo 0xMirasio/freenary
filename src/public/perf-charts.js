@@ -2,7 +2,7 @@
    - a line of the performance (%) since the start of the chosen period, with its highest and lowest points;
    - bars of the performance per day (31 days), month (12 months) or year (up to 20 years).
    Inputs are value histories [{time, value}]; several lines can be drawn for the comparison. */
-import { timeTicks, tickLabel, chartOptions, depositSteps, DEPOSIT_COLOR } from '/portfolio-performance.js?v=20261220-v152';
+import { timeTicks, tickLabel, chartOptions, depositSteps, DEPOSIT_COLOR, adjustForDeposits } from '/portfolio-performance.js?v=20261220-v155';
 import { getView, setView, page } from '/ui-state.js?v=20261220-v150';
 
 const cv = name => (window.cssVar ? window.cssVar(name) : '') || '#888';
@@ -234,10 +234,11 @@ export function mountPerformanceCharts(container, { markExtremes = true, initial
     const legend = lines.length > 1 ? lines.map(line => `<span><i class="legend-dot" style="background:${line.color}"></i> ${escape(line.name)}</span>`).join('') : '';
     container.querySelectorAll('.perf-legend').forEach(node => { node.innerHTML = legend; });
     if (lineCard) drawLines(lineCard.querySelector('svg'), lineCard.querySelector('.perf-tooltip'),
-      lines.map(line => ({ ...line, points: performanceSeries(line.series, range) })),
+      // Performance corrected for deposits: money put in is not a gain.
+      lines.map(line => ({ ...line, points: performanceSeries(adjustForDeposits(line.series, line.deposits), range) })),
       { markHigh: markExtremes && lines.length === 1 && lineOptions.high, markLow: markExtremes && lines.length === 1 && lineOptions.low });
     drawBars(barCard.querySelector('svg'), barCard.querySelector('.perf-tooltip'),
-      lines.map(line => ({ ...line, bars: bucketPerformance(line.series, mode) })), mode, { labels: barOptions.labels });
+      lines.map(line => ({ ...line, bars: bucketPerformance(adjustForDeposits(line.series, line.deposits), mode) })), mode, { labels: barOptions.labels });
   }
   container.addEventListener('click', event => {
     const button = event.target.closest('.perf-tabs button[data-key]');
@@ -286,7 +287,7 @@ export function mountEnvelopeChart(container, { viewKey = `${page}.envelopes` } 
     const start = periodStart(range);
     const lines = active().map(name => {
       const series = groups[name] || [];
-      const points = measure === 'performance' ? performanceSeries(series, range)
+      const points = measure === 'performance' ? performanceSeries(adjustForDeposits(series, deposits.filter(item => item.group === name)), range)
         : series.filter(point => point.time >= start && Number.isFinite(point.value));
       return { name, color: colorOf(name), points };
     });

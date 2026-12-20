@@ -95,3 +95,15 @@ The old "Avec quel capital commencer ?" panel of the virtual page is gone: portf
 `src/scripts/seed_demo.py` rebuilds the demo account user / user: real portfolio (PEA Boursorama, CTO Trade
 Republic, PER Linxea), virtual portfolios "Tech US 50k" (CTO Tech, PEA Europe) and "Dividendes 30k" (Rendement),
 deposits and purchases spread over ~13 months, daily history valued with real Yahoo closes.
+
+## 1.5.5
+
+Performance corrected for deposits (time-weighted): a deposit or a withdrawal is neither a gain nor a loss. Applies to
+the Dashboard header (period gain = value change − deposits of the period), the performance line, the D/M/Y bars,
+"Par enveloppe" in performance and the comparison. The Dashboard shows "Plus-value totale" = value − deposits (and % of
+deposits), detailed as latent (open positions vs their cost) and realised (the rest: sales, dividends, fees); without
+recorded deposits only the latent gain is shown. "Gestion" shows the gain of each envelope (value − deposits).
+
+Account thibault_poncetta (no bump): real history rebuilt from the Degiro, Fortuneo and Revolut exports back to
+03/02/2025 (daily values, 168 broker operations, 28 647 € of deposits incl. 2 361 € inferred for Fortuneo after its cash
+export stops on 18/09/2026); rebuilt deposits made after the 17:35 daily point are dated 17:30 that day.

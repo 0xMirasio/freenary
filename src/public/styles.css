@@ -179,3 +179,6 @@ td:has(>.journal-asset){text-align:left}.journal-asset{text-align:left}
 select.envelope-select{width:100%}
 .inline-form{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-top:16px}.inline-form label{flex:1 1 240px}
 .inline-form input{width:100%;padding:11px 12px;border:1px solid var(--line2);border-radius:10px;background:var(--paper);color:var(--ink);font:inherit}
+/* v1.5.5: total gain with its latent / realised detail */
+.total-summary{flex-wrap:wrap}.gain-detail{font-size:11px;color:var(--muted);width:100%}.gain-detail b{font-weight:600}.gain-detail i{font-style:normal}
+.gain-detail .positive{color:var(--green-ink)}.gain-detail .negative{color:var(--red-ink)}

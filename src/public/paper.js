@@ -1,6 +1,6 @@
 const cv = name => (window.cssVar ? window.cssVar(name) : '') || '#888';
-import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v152';
-import { mountPerformanceCharts, mountEnvelopeChart, drawLines } from '/perf-charts.js?v=20261220-v152';
+import { mountPortfolioPerformance, adjustForDeposits } from '/portfolio-performance.js?v=20261220-v155';
+import { mountPerformanceCharts, mountEnvelopeChart, drawLines } from '/perf-charts.js?v=20261220-v155';
 import { createPositionTable } from '/positions.js?v=20261220-v150';
 import { formatNativePrice } from '/quotes.js?v=20261202-shared-performance';
 import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=20261220-v141';
@@ -208,7 +208,7 @@ function fillEnvelopeSelects(extra) {
 }
 function renderEnvelopes() {
   fillEnvelopeSelects();
-  $('#envelopeRows').innerHTML=(data.envelopes||[]).map(envelope=>`<tr><td><strong>${escape(envelope.name)}</strong></td><td>${money.format(envelope.value)}</td><td>${money.format(envelope.cash||0)}${envelope.cashUsd>0?`<small class="table-note">${dollars.format(envelope.cashUsd)}</small>`:''}</td><td>${money.format(envelope.deposits)}</td><td>${envelope.lines}</td><td><div class="position-row-actions"><button type="button" class="soft-button" data-envelope-cash="${escape(envelope.name)}">Liquidités</button><button type="button" class="soft-button" data-envelope-rename="${escape(envelope.name)}">Renommer</button><button type="button" class="soft-button" data-envelope-delete="${escape(envelope.name)}">Supprimer</button></div></td></tr>`).join('')||'<tr><td colspan="6" class="empty-paper">Aucune enveloppe.</td></tr>';
+  $('#envelopeRows').innerHTML=(data.envelopes||[]).map(envelope=>`<tr><td><strong>${escape(envelope.name)}</strong></td><td>${money.format(envelope.value)}</td><td>${money.format(envelope.cash||0)}${envelope.cashUsd>0?`<small class="table-note">${dollars.format(envelope.cashUsd)}</small>`:''}</td><td>${money.format(envelope.deposits)}</td><td class="${envelope.deposits>0&&envelope.value<envelope.deposits?'negative':'positive'}">${envelope.deposits>0?signed(envelope.value-envelope.deposits)+`<small class="table-note">${pct((envelope.value-envelope.deposits)/envelope.deposits*100)}</small>`:'—'}</td><td>${envelope.lines}</td><td><div class="position-row-actions"><button type="button" class="soft-button" data-envelope-cash="${escape(envelope.name)}">Liquidités</button><button type="button" class="soft-button" data-envelope-rename="${escape(envelope.name)}">Renommer</button><button type="button" class="soft-button" data-envelope-delete="${escape(envelope.name)}">Supprimer</button></div></td></tr>`).join('')||'<tr><td colspan="7" class="empty-paper">Aucune enveloppe.</td></tr>';
 }
 
 function renderVirtual() {
@@ -230,7 +230,7 @@ function renderVirtual() {
     deposits: data.deposits || [],
     depositTotal: data.depositTotal || 0
   });
-  performanceCharts.update([{ name: currentBook()?.name || 'Virtuel', color: '#e89d4c', series: data.series }]);
+  performanceCharts.update([{ name: currentBook()?.name || 'Virtuel', color: '#e89d4c', series: data.series, deposits: data.deposits || [] }]);
   envelopeChart.update(data.accountSeries || {}, data.deposits || []);
   renderEnvelopes();
   $('#paperGain').textContent=signed(data.gain);
@@ -362,6 +362,25 @@ async function lookupTrackerQuote(explicit = false, requestedEditVersion = trade
   }
 }
 
+/* Percent change of every portfolio corrected for its deposits (time-weighted): money put in is not performance.
+   Each line starts at its own first observation; values are carried forward between observations. */
+function adjustedComparison(real,virtuals) {
+  const entries=[['real',adjustForDeposits(real.series,real.deposits)],...virtuals.map(v=>['v'+v.key,adjustForDeposits(v.series,v.deposits)])].filter(([,points])=>points.length);
+  if(entries.length<2) return [];
+  const times=[...new Set(entries.flatMap(([,points])=>points.map(point=>point.time)))].sort((a,b)=>a-b);
+  const cursor={};
+  return times.map(time=>{
+    const point={time};
+    for(const [key,points] of entries){
+      let i=cursor[key]??-1;
+      while(i+1<points.length&&points[i+1].time<=time)i++;
+      cursor[key]=i;
+      point[key]=i<0?null:(points[i].value/points[0].value-1)*100;
+    }
+    return point;
+  });
+}
+
 function renderComparison() {
   const real=data.real, virtuals=(data.virtuals||[]).filter(v=>v.account);
   const selected=new Set(comparedBooks);
@@ -370,7 +389,7 @@ function renderComparison() {
   $('#comparisonBooks').innerHTML=books.map(item=>{const on=selected.has(String(item.key));return `<button type="button" class="book-chip${on?' active':''}" data-compare="${item.key}" aria-pressed="${on}"><i class="legend-dot" style="background:${colorOf(item.key)}"></i>${escape(item.name)}</button>`}).join('')+(books.length?'':'<span class="muted">Aucun portefeuille virtuel.</span>');
   $('#comparisonEmpty').hidden=!!virtuals.length && !!real.assets.length;
   $('#comparisonEmpty').innerHTML=!books.length?'Créez votre portefeuille <a href="/virtuel.html">virtuel</a> pour commencer la comparaison.':!virtuals.length?'Sélectionnez au moins un portefeuille virtuel à comparer.':!real.assets.length?'Importez vos positions dans le <a href="/index.html">portefeuille réel</a> pour comparer les portefeuilles.':'';
-  const series=comparisonSeriesForPeriod(data.series,selectedComparisonRange), latest=series[series.length-1];
+  const series=comparisonSeriesForPeriod(adjustedComparison(real,virtuals),selectedComparisonRange), latest=series[series.length-1];
   const startOf=key=>series.find(point=>Number.isFinite(point[key]));
   const periodLabel=comparisonPeriods[selectedComparisonRange].label;
   for(const button of document.querySelectorAll('#comparisonRangeTabs button')) {
@@ -400,7 +419,7 @@ function renderComparison() {
   redraw();
   if(!svg.dataset.observed){svg.dataset.observed='1';new ResizeObserver(()=>comparisonRedraw?.()).observe(svg);}
   comparisonRedraw=redraw;
-  comparisonBars.update([{name:'Réel',color:'#839ef6',series:real.series||[]},...virtuals.map(v=>({name:v.name,color:colorOf(v.key),series:v.series||[]}))]);
+  comparisonBars.update([{name:'Réel',color:'#839ef6',series:real.series||[],deposits:real.deposits||[]},...virtuals.map(v=>({name:v.name,color:colorOf(v.key),series:v.series||[],deposits:v.deposits||[]}))]);
   $('#comparisonSummaries').replaceChildren();
   const summary=(positions,title)=>{const node=document.createElement('section');node.className='card performance-summary';$('#comparisonSummaries').append(node);renderPerformanceSummary(positions,node,title);};
   summary(real.assets,'PORTEFEUILLE RÉEL');

@@ -1352,7 +1352,7 @@ def comparison(user_id, requested, force=False):
         keys = [books[0]["key"]]
     if len(keys) > 8:
         raise ValueError("Comparez au plus 8 portefeuilles virtuels.")
-    real = build_portfolio(user_id, force)
+    real = real_view(user_id, force)  # with its deposits: the comparison corrects for them
     names = {book["key"]: book["name"] for book in books}
     virtuals = [{**virtual_portfolio(key, force), "key": key, "name": names.get(key, "Virtuel")} for key in keys]
     lines = {"real": real["series"], **{f"v{v['key']}": v["series"] for v in virtuals if v.get("account")}}

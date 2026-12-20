@@ -1,5 +1,5 @@
-import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v152';
-import { mountPerformanceCharts, mountEnvelopeChart } from '/perf-charts.js?v=20261220-v152';
+import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v155';
+import { mountPerformanceCharts, mountEnvelopeChart } from '/perf-charts.js?v=20261220-v155';
 import { createPositionTable } from '/positions.js?v=20261220-v150';
 import { nativePriceOnlyMarkup } from '/quotes.js?v=20261202-shared-performance';
 import { renderPerformanceSummary } from '/stats.js?v=20261220-v141';
@@ -123,9 +123,10 @@ function fillEnvelopeSelects(extra) {
     if(names.includes(current))select.value=current;
   }
 }
+function envelopeGainCell(envelope){if(!(envelope.deposits>0))return '<td>—</td>';const gain=envelope.value-envelope.deposits;return `<td class="${gain<0?'negative':'positive'}">${gain>=0?'+':'−'}${envelopeEuro.format(Math.abs(gain))}<small class="table-note">${(gain/envelope.deposits*100).toLocaleString(globalThis.LOCALE||'fr-FR',{maximumFractionDigits:2})} %</small></td>`;}
 function renderEnvelopes() {
   fillEnvelopeSelects();
-  $('#envelopeRows').innerHTML=(portfolio.envelopes||[]).map(envelope=>`<tr><td><strong>${escapeHtml(envelope.name)}</strong></td><td>${envelopeEuro.format(envelope.value)}</td><td>${envelopeEuro.format(envelope.cashEur||0)}${envelope.cashUsd>0?`<small class="table-note">${envelope.cashUsd.toLocaleString(globalThis.LOCALE||'fr-FR',{style:'currency',currency:'USD'})}</small>`:''}</td><td>${envelopeEuro.format(envelope.deposits)}</td><td>${envelope.lines}</td><td><div class="position-row-actions"><button type="button" class="soft-button" data-envelope-cash="${escapeHtml(envelope.name)}">Liquidités</button><button type="button" class="soft-button" data-envelope-rename="${escapeHtml(envelope.name)}">Renommer</button><button type="button" class="soft-button" data-envelope-delete="${escapeHtml(envelope.name)}">Supprimer</button></div></td></tr>`).join('')||'<tr><td colspan="6" class="empty-paper">Aucune enveloppe.</td></tr>';
+  $('#envelopeRows').innerHTML=(portfolio.envelopes||[]).map(envelope=>`<tr><td><strong>${escapeHtml(envelope.name)}</strong></td><td>${envelopeEuro.format(envelope.value)}</td><td>${envelopeEuro.format(envelope.cashEur||0)}${envelope.cashUsd>0?`<small class="table-note">${envelope.cashUsd.toLocaleString(globalThis.LOCALE||'fr-FR',{style:'currency',currency:'USD'})}</small>`:''}</td><td>${envelopeEuro.format(envelope.deposits)}</td>${envelopeGainCell(envelope)}<td>${envelope.lines}</td><td><div class="position-row-actions"><button type="button" class="soft-button" data-envelope-cash="${escapeHtml(envelope.name)}">Liquidités</button><button type="button" class="soft-button" data-envelope-rename="${escapeHtml(envelope.name)}">Renommer</button><button type="button" class="soft-button" data-envelope-delete="${escapeHtml(envelope.name)}">Supprimer</button></div></td></tr>`).join('')||'<tr><td colspan="7" class="empty-paper">Aucune enveloppe.</td></tr>';
 }
 async function postPortfolio(path, body) {
   const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -313,7 +314,7 @@ function render() {
   fillOptions();
   $('#resetGraphButton').disabled = false;
   performance.update(portfolio);
-  performanceCharts.update([{ name: 'Réel', color: '#839ef6', series: portfolio.series || [] }]);
+  performanceCharts.update([{ name: 'Réel', color: '#839ef6', series: portfolio.series || [], deposits: portfolio.deposits || [] }]);
   envelopeChart.update(portfolio.accountSeries || {}, portfolio.deposits || []);
   renderEnvelopes();
   $('#updatedAt').textContent=new Date(portfolio.updatedAt).toLocaleTimeString((globalThis.LOCALE||'fr-FR'),{hour:'2-digit',minute:'2-digit'});

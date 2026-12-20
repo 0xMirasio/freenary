@@ -75,6 +75,31 @@ export function chartOptions(host, viewKey, options, onChange) {
   return state;
 }
 
+/** Performance index corrected for deposits (time-weighted return): each step's return is
+    (value − money deposited since the previous point) ÷ previous value. A deposit is neither a gain nor a loss.
+    Returns [{time, value}] where value is the index (×100); ratios of it are the real performance. */
+export function adjustForDeposits(series, deposits) {
+  const points = (series || []).filter(point => Number.isFinite(point.value));
+  const flows = (deposits || []).filter(item => Number.isFinite(item.amount) && item.amount).sort((a, b) => a.time - b.time);
+  if (!flows.length || !points.length) return points;
+  const result = [{ time: points[0].time, value: 100 }];
+  let flowIndex = 0;
+  while (flowIndex < flows.length && flows[flowIndex].time <= points[0].time) flowIndex++;
+  for (let i = 1; i < points.length; i++) {
+    let flow = 0;
+    while (flowIndex < flows.length && flows[flowIndex].time <= points[i].time) flow += flows[flowIndex++].amount;
+    const previous = points[i - 1].value;
+    const step = previous > 0 ? (points[i].value - flow) / previous : 1;
+    result.push({ time: points[i].time, value: result[i - 1].value * (Number.isFinite(step) && step > 0 ? step : 1) });
+  }
+  return result;
+}
+
+/** Deposits made strictly after start and up to end. */
+export function depositsBetween(deposits, start, end) {
+  return (deposits || []).reduce((sum, item) => sum + (item.time > start && item.time <= end && Number.isFinite(item.amount) ? item.amount : 0), 0);
+}
+
 /** Cumulated deposits as a step line between start and end: [{time, value}] (empty when nothing was deposited). */
 export function depositSteps(deposits, start, end) {
   const sorted = (deposits || []).filter(item => Number.isFinite(item.amount)).sort((a, b) => a.time - b.time);
@@ -113,11 +138,12 @@ export function mountPortfolioPerformance(container, {
       <span id="rangeGain" class="gain-pill">—</span><span id="rangePercent" class="gain-percent">—</span>
       <span class="period-label" id="periodLabel">sur 1 jour</span>
     </div>
-    <div class="latent-summary">
-      <span>Plus-value latente totale</span><strong id="latentGain">—</strong><small id="latentPercent">—</small>
+    <div class="latent-summary total-summary">
+      <span>Plus-value totale</span><strong id="totalGain">—</strong><small id="totalGainPercent">—</small>
+      <span class="gain-detail">latente <b id="latentGain">—</b> <i id="latentPercent">—</i> · réalisée <b id="realizedGain">—</b></span>
     </div>
     <div class="latent-summary deposit-summary">
-      <span>Versements</span><strong id="depositTotal">—</strong><small id="depositGap">—</small>
+      <span>Versements</span><strong id="depositTotal">—</strong>
     </div>
     <div class="value-options"></div>
     <div class="chart-wrap">
@@ -146,11 +172,14 @@ export function mountPortfolioPerformance(container, {
     const now = new Date();
     const start = duration === 'ytd' ? new Date(now.getFullYear(), 0, 1).getTime() : now.getTime() - duration;
     const points = observations.filter(point => point.time >= start && Number.isFinite(point.value));
+    // Gain of the period without the money deposited meanwhile; % from the deposit-corrected index.
     const first = points[0]?.value || 0;
-    const gain = (points.at(-1)?.value || 0) - first;
+    const gain = points.length > 1 ? (points.at(-1).value - first) - depositsBetween(deposits, points[0].time, points.at(-1).time) : 0;
+    const index = adjustForDeposits(observations, deposits).filter(point => point.time >= start);
+    const rate = index.length > 1 && index[0].value ? (index.at(-1).value / index[0].value - 1) * 100 : 0;
     const gainText = find('rangeGain'), rateText = find('rangePercent');
     gainText.textContent = points.length > 1 ? signedEuro(gain) : euro.format(0);
-    rateText.textContent = percent(first ? gain / first * 100 : 0);
+    rateText.textContent = percent(rate);
     gainText.classList.toggle('loss', gain < 0);
     rateText.classList.toggle('loss', gain < 0);
     find('periodLabel').textContent = label;
@@ -261,18 +290,21 @@ export function mountPortfolioPerformance(container, {
       observations = series;
       deposits = depositList;
       find('depositTotal').textContent = euro.format(depositTotal || 0);
-      const gap = Number.isFinite(value) ? value - (depositTotal || 0) : NaN;
-      find('depositGap').textContent = depositTotal ? `écart ${signedEuro(gap)}` : '—';
-      find('depositGap').classList.toggle('positive', depositTotal > 0 && gap >= 0);
-      find('depositGap').classList.toggle('negative', depositTotal > 0 && gap < 0);
       find('totalValue').textContent = Number.isFinite(value) ? euro.format(value) : '—';
-      const gain = find('latentGain'), rate = find('latentPercent');
-      gain.textContent = signedEuro(latentGain);
-      rate.textContent = percent(latentGainPercent);
-      for (const label of [gain, rate]) {
-        label.classList.toggle('positive', latentGain >= 0);
-        label.classList.toggle('negative', latentGain < 0);
-      }
+      // Total gain = value − deposits; latent = open positions against their cost; realised = the rest
+      // (sales, dividends, fees). Without recorded deposits only the latent gain is known.
+      const known = depositTotal > 0 && Number.isFinite(value);
+      const total = known ? value - depositTotal : latentGain;
+      const tone = (node, amount) => { node.classList.toggle('positive', amount >= 0); node.classList.toggle('negative', amount < 0); };
+      find('totalGain').textContent = signedEuro(total);
+      find('totalGainPercent').textContent = known ? percent(total / depositTotal * 100) : percent(latentGainPercent);
+      tone(find('totalGain'), total); tone(find('totalGainPercent'), total);
+      find('latentGain').textContent = signedEuro(latentGain);
+      find('latentPercent').textContent = `(${percent(latentGainPercent)})`;
+      tone(find('latentGain'), latentGain); tone(find('latentPercent'), latentGain);
+      const realized = known ? total - latentGain : NaN;
+      find('realizedGain').textContent = known ? signedEuro(realized) : '—';
+      tone(find('realizedGain'), realized);
       draw();
     }
   };

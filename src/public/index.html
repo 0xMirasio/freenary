@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261220-v152"><link rel="stylesheet" href="/themes.css?v=20261220-v136">
+  <link rel="stylesheet" href="/styles.css?v=20261220-v155"><link rel="stylesheet" href="/themes.css?v=20261220-v136">
 </head>
 <body class="portfolio-pages" data-page="real">
   <header class="topbar">
@@ -54,7 +54,7 @@
     <section data-tab-panel="dividends" hidden>      <article id="dividends" class="card dividends-card"><div class="card-heading"><div><p class="eyebrow">REVENUS PASSIFS</p><h2>Dividendes à venir</h2></div><span class="year-pill" id="dividendPeriod">12 mois</span></div><div class="dividend-total"><span>Revenus identifiés sur 12 mois</span><strong id="dividendTotal">—</strong></div><div id="dividendList" class="dividend-list"></div></article></section>
     <section data-tab-panel="review" hidden>    
     <section class="card paper-table-card operation-history-card"><div class="card-heading"><div><p class="eyebrow">JOURNAL</p><h2>Historique des opérations réelles</h2></div></div><div class="table-wrap"><table><thead><tr><th>Date</th><th>Opération</th><th>Actif / enveloppe</th><th>Quantité</th><th>Prix d’achat / vente</th><th>Montant</th></tr></thead><tbody id="realTradeHistory"></tbody></table></div><nav id="realTradePages" class="history-pagination" aria-label="Pages de l’historique réel"></nav></section></section>
-    <section data-tab-panel="manage" hidden><section class="card paper-table-card"><div class="card-heading"><div><p class="eyebrow">GESTION</p><h2>Mes enveloppes</h2></div></div><div class="table-wrap"><table class="book-table"><thead><tr><th>Enveloppe</th><th>Valeur</th><th>Liquidités</th><th>Versements</th><th>Lignes</th><th>Actions</th></tr></thead><tbody id="envelopeRows"></tbody></table></div></section><article class="card trade-card"><p class="eyebrow">NOUVELLE ENVELOPPE</p><h2>Créer une enveloppe</h2><form id="envelopeCreateForm"><label>Nom<input name="name" maxlength="60" required placeholder="PEA Boursorama"></label><button type="submit" class="primary-button">Créer l’enveloppe →</button></form></article></section>
+    <section data-tab-panel="manage" hidden><section class="card paper-table-card"><div class="card-heading"><div><p class="eyebrow">GESTION</p><h2>Mes enveloppes</h2></div></div><div class="table-wrap"><table class="book-table"><thead><tr><th>Enveloppe</th><th>Valeur</th><th>Liquidités</th><th>Versements</th><th>Plus-value</th><th>Lignes</th><th>Actions</th></tr></thead><tbody id="envelopeRows"></tbody></table></div></section><article class="card trade-card"><p class="eyebrow">NOUVELLE ENVELOPPE</p><h2>Créer une enveloppe</h2><form id="envelopeCreateForm"><label>Nom<input name="name" maxlength="60" required placeholder="PEA Boursorama"></label><button type="submit" class="primary-button">Créer l’enveloppe →</button></form></article></section>
   </main>
 
   <dialog id="groupDialog" class="group-dialog"><div class="dialog-shell"><header><div><p class="eyebrow" id="dialogEyebrow">DÉTAIL DES COMPTES</p><h2 id="dialogTitle">Vos enveloppes d’investissement</h2><p class="muted" id="dialogSubtitle">Cliquez sur un compte pour ouvrir son tableau de bord.</p></div><button id="closeDialog" class="dialog-close" aria-label="Fermer">×</button></header><div id="dialogGroups" class="dialog-groups"></div></div></dialog>
@@ -96,6 +96,6 @@
     </div>
   </dialog>
   <div id="toast" class="toast" role="status"></div>
-  <script type="module" src="/shell.js?v=20261220-v154"></script><script type="module" src="/app.js?v=20261220-v153"></script>
+  <script type="module" src="/shell.js?v=20261220-v155"></script><script type="module" src="/app.js?v=20261220-v155"></script>
 </body>
 </html>
