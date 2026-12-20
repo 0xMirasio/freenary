@@ -13,8 +13,48 @@ const periods = {
 
 const decimal = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { maximumFractionDigits: 2 });
 const compact = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { notation: 'compact', maximumFractionDigits: 1 });
-const dateLabel = new Intl.DateTimeFormat((globalThis.LOCALE||'fr-FR'), { day: '2-digit', month: 'short' });
-const tooltipDate = new Intl.DateTimeFormat((globalThis.LOCALE||'fr-FR'));
+const LOCALE_ = globalThis.LOCALE || 'fr-FR';
+const dateLabel = new Intl.DateTimeFormat(LOCALE_, { day: '2-digit', month: 'short' });
+const hourLabel = new Intl.DateTimeFormat(LOCALE_, { hour: '2-digit', minute: '2-digit' });
+const dayHourLabel = new Intl.DateTimeFormat(LOCALE_, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+const monthLabel = new Intl.DateTimeFormat(LOCALE_, { month: 'short', year: '2-digit' });
+const tooltipDate = new Intl.DateTimeFormat(LOCALE_, { dateStyle: 'short', timeStyle: 'short' });
+const HOUR = 3_600_000;
+
+/* Round time ticks for a time axis: hours on short spans, days, then months. */
+export function timeTicks(start, end, maxTicks = 6) {
+  const span = end - start;
+  if (!(span > 0)) return [];
+  const steps = [HOUR, 2 * HOUR, 3 * HOUR, 4 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 7 * DAY, 14 * DAY];
+  const step = steps.find(value => span / value <= maxTicks);
+  const ticks = [];
+  if (step) {
+    // Start at the first round hour (multiple of the step) or local midnight at or after start.
+    const cursor = new Date(start);
+    if (step < DAY) {
+      cursor.setMinutes(0, 0, 0);
+      while (cursor.getTime() < start || cursor.getHours() % (step / HOUR)) cursor.setHours(cursor.getHours() + 1);
+    } else {
+      cursor.setHours(0, 0, 0, 0);
+      if (cursor.getTime() < start) cursor.setDate(cursor.getDate() + 1);
+    }
+    for (; cursor.getTime() <= end; step < DAY ? cursor.setHours(cursor.getHours() + step / HOUR) : cursor.setDate(cursor.getDate() + step / DAY)) ticks.push(cursor.getTime());
+    return { ticks, format: step < DAY ? (new Date(start).toDateString() !== new Date(end).toDateString() ? 'dayHour' : 'hour') : 'day' };
+  }
+  const months = [1, 2, 3, 6, 12, 24, 60].find(value => span / (value * 30 * DAY) <= maxTicks) || 120;
+  const cursor = new Date(start); cursor.setHours(0, 0, 0, 0); cursor.setDate(1);
+  if (cursor.getTime() < start) cursor.setMonth(cursor.getMonth() + 1);
+  while (cursor.getMonth() % months) cursor.setMonth(cursor.getMonth() + 1);
+  for (; cursor.getTime() <= end; cursor.setMonth(cursor.getMonth() + months)) ticks.push(cursor.getTime());
+  return { ticks, format: 'month' };
+}
+export function tickLabel(time, format) {
+  const date = new Date(time);
+  if (format === 'hour') return hourLabel.format(date);
+  if (format === 'dayHour') return date.getHours() || date.getMinutes() ? hourLabel.format(date) : dateLabel.format(date);
+  if (format === 'month') return monthLabel.format(date);
+  return dateLabel.format(date);
+}
 
 export function mountPortfolioPerformance(container, {
   fractionDigits = 0,
@@ -85,27 +125,33 @@ export function mountPortfolioPerformance(container, {
       svg.append(note);
       return;
     }
-    const pad = {t: 18, r: 8, b: 25, l: 56};
+    const pad = {t: 18, r: 8, b: 25, l: 64};
     let min = Infinity, max = -Infinity;
     for (const point of points) {
       min = Math.min(min, point.value);
       max = Math.max(max, point.value);
     }
-    const spread = max - min || Math.max(Math.abs(max) * .02, 1);
+    const spread = Math.max(max - min, Math.abs(max) * .002, 1); // a flat line stays readable
     const lo = min - spread * .12, hi = max + spread * .12;
-    const x = i => pad.l + i / (points.length - 1) * (w - pad.l - pad.r);
+    // Points are placed at their real time, so hours of a 1D view read correctly on the axis.
+    const t0 = points[0].time, t1 = points.at(-1).time;
+    const xt = time => pad.l + (t1 > t0 ? (time - t0) / (t1 - t0) : .5) * (w - pad.l - pad.r);
+    const x = i => xt(points[i].time);
     const y = v => pad.t + (hi - v) / (hi - lo) * (h - pad.t - pad.b);
     const path = points.map((point, i) => `${x(i)},${y(point.value)}`).join(' ');
     const area = `${x(0)},${h - pad.b} ${path} ${x(points.length - 1)},${h - pad.b}`;
+    // Compact labels (26,1 k €) only when they stay distinct; otherwise full euros.
+    const fine = new Intl.NumberFormat(LOCALE_, { maximumFractionDigits: hi - lo < 30 ? 2 : 0 });
+    const axisValue = value => hi - lo >= Math.abs(hi) * .03 ? `${compact.format(value)} €` : `${fine.format(value)} €`;
     const grid = Array.from({length: 4}, (_, i) => {
       const yy = pad.t + i * (h - pad.t - pad.b) / 3;
-      return `<line x1="${pad.l}" y1="${yy}" x2="${w - pad.r}" y2="${yy}" stroke="${cv('--line')}" stroke-dasharray="4 5"/><text x="${pad.l - 10}" y="${yy + 4}" text-anchor="end" fill="${cv('--muted')}" font-size="10">${compact.format(hi - i * (hi - lo) / 3)} €</text>`;
+      return `<line x1="${pad.l}" y1="${yy}" x2="${w - pad.r}" y2="${yy}" stroke="${cv('--line')}" stroke-dasharray="4 5"/><text x="${pad.l - 10}" y="${yy + 4}" text-anchor="end" fill="${cv('--muted')}" font-size="10">${axisValue(hi - i * (hi - lo) / 3)}</text>`;
     }).join('');
-    const positions = points.length === 2 ? [[0, 'start'], [1, 'end']] :
-      [[0, 'start'], [Math.floor((points.length - 1) / 2), 'middle'], [points.length - 1, 'end']];
-    const dates = positions.map(([i, align]) =>
-      `<text x="${x(i)}" y="${h - 4}" text-anchor="${align}" fill="${cv('--muted')}" font-size="10">${dateLabel.format(points[i].time)}</text>`
-    ).join('');
+    const { ticks, format } = timeTicks(t0, t1, w < 500 ? 4 : 7);
+    const dates = ticks.map(time => {
+      const xx = xt(time), align = xx < pad.l + 20 ? 'start' : xx > w - pad.r - 20 ? 'end' : 'middle';
+      return `<line x1="${xx}" x2="${xx}" y1="${h - pad.b}" y2="${h - pad.b + 4}" stroke="${cv('--line')}"/><text x="${xx}" y="${h - 4}" text-anchor="${align}" fill="${cv('--muted')}" font-size="10">${tickLabel(time, format)}</text>`;
+    }).join('');
     svg.innerHTML = `
       <defs><linearGradient id="portfolioChartArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eaa65b" stop-opacity=".24"/><stop offset="1" stop-color="#eaa65b" stop-opacity="0"/></linearGradient></defs>
       ${grid}<polygon points="${area}" fill="url(#portfolioChartArea)"/>
@@ -117,7 +163,10 @@ export function mountPortfolioPerformance(container, {
     hit.addEventListener('pointermove', event => {
       const box = svg.getBoundingClientRect();
       const position = ((event.clientX - box.left) / box.width * w - pad.l) / (w - pad.l - pad.r);
-      const i = Math.max(0, Math.min(points.length - 1, Math.round(position * (points.length - 1))));
+      const time = t0 + Math.max(0, Math.min(1, position)) * (t1 - t0);
+      let i = points.findIndex(point => point.time >= time);
+      if (i < 0) i = points.length - 1;
+      else if (i > 0 && time - points[i - 1].time < points[i].time - time) i -= 1;
       const px = x(i), py = y(points[i].value);
       line.setAttribute('x1', px);
       line.setAttribute('x2', px);

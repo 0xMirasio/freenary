@@ -1,5 +1,5 @@
 const cv = name => (window.cssVar ? window.cssVar(name) : '') || '#888';
-import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261202-shared-performance';
+import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v137';
 import { createPositionTable } from '/positions.js?v=20261203-v120';
 import { formatNativePrice } from '/quotes.js?v=20261202-shared-performance';
 import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=20261202-operation-history-v1';
