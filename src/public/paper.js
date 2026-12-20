@@ -180,7 +180,6 @@ function renderBooks() {
   switcher.hidden = !books.length;
   $('#virtualTitle').textContent = active ? active.name : 'Mon portefeuille virtuel';
   $('#bookCreateForm').elements.name.value ||= nextBookName();
-  $('#createForm').elements.name.value ||= nextBookName();
   $('#bookRows').innerHTML = books.map(item => {
     const current = String(item.key) === book;
     return `<tr class="${current ? 'book-current' : ''}"><td><strong>${escape(item.name)}</strong>${current ? '<small class="table-note">Affiché</small>' : ''}</td><td>${money.format(item.initialCash)}</td><td>${money.format(item.value)}</td><td class="${item.gain < 0 ? 'negative' : 'positive'}">${signed(item.gain)}<small class="table-note">${pct(item.gainPercent)}</small></td><td>${money.format(item.cash)}</td><td>${item.lines}</td><td>${item.operations}</td><td>${escape(date(item.createdAt))}</td><td><div class="position-row-actions">${current ? '' : `<button type="button" class="soft-button" data-book-open="${item.key}">Ouvrir</button>`}<button type="button" class="soft-button" data-book-rename="${item.key}">Renommer</button><button type="button" class="soft-button" data-book-delete="${item.key}">Supprimer</button></div></td></tr>`;
@@ -214,7 +213,10 @@ function renderEnvelopes() {
 
 function renderVirtual() {
   const exists=!!data.account;
-  $('#createPanel').hidden=exists; $('#virtualContent').hidden=!exists;
+  // Without any virtual portfolio, only "Gestion" is shown: portfolios are created there.
+  for(const button of document.querySelectorAll('#viewTabs [data-tab]')) button.hidden=!exists&&button.dataset.tab!=='manage';
+  if(!exists&&location.hash!=='#manage') location.hash='manage';
+  $('#envelopeSection').hidden=!exists;
   $('#resetSimulationButton').hidden=!exists;
   if(!exists) return;
   fillOptions();
@@ -442,7 +444,7 @@ if($('#comparisonRangeTabs')) $('#comparisonRangeTabs').addEventListener('click'
   selectedComparisonRange=button.dataset.range;setView('comparison.range',selectedComparisonRange);renderComparison();
 });
 
-if($('#createForm')) {
+if($('#bookCreateForm')) {
   $('#resetSimulationButton').addEventListener('click',()=>{
     if(busy||!data.account) return;
     $('#resetSimulationCapital').value=Math.max(.01,data.account.initial_cash||10000).toFixed(2);
@@ -488,7 +490,7 @@ if($('#createForm')) {
       $('#positionDialog').close();await load();message(positionMode==='edit'?'Position corrigée.':'Vente enregistrée.');
     } catch(error) { if($('#positionDialog').open)$('#positionError').textContent=error.message;else message(error.message,true); }
   });});
-  for(const selector of ['#createForm','#bookCreateForm']) $(selector).addEventListener('submit',event=>{event.preventDefault();const form=event.currentTarget;action(form.querySelector('button[type="submit"]'),async()=>{
+  for(const selector of ['#bookCreateForm']) $(selector).addEventListener('submit',event=>{event.preventDefault();const form=event.currentTarget;action(form.querySelector('button[type="submit"]'),async()=>{
     await bookAction('/api/virtual/portfolios/create',{name:form.elements.name.value,initialCash:form.elements.initialCash.value},`Portefeuille « ${form.elements.name.value.trim()} » créé.`);
     form.elements.name.value=nextBookName();
   });});

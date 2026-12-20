@@ -262,6 +262,8 @@ class PaperService:
         action = data.get('action')
         with self.lock(key), self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
+            if not db.execute('SELECT 1 FROM paper_accounts WHERE user_id=?', (key,)).fetchone():
+                raise ValueError('Créez d’abord un portefeuille virtuel dans Gestion.')
             if action == 'create':
                 return envelopes.create(db, 'virtual', key, data.get('name'))
             name = envelopes.require(db, 'virtual', key, data.get('name'))

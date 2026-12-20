@@ -87,3 +87,11 @@ cash went to the "Virtuel" envelope. Fixes: a virtual envelope's value now inclu
 = 104 184,70 € = the portfolio, not 103 989,66 €), and its history includes the cash too, rebuilt from past snapshots
 (the "Par enveloppe" low was 18 970 € instead of 90 947 €); a fully sold position keeps its past values in its envelope's
 history.
+
+## 1.5.4
+
+The old "Avec quel capital commencer ?" panel of the virtual page is gone: portfolios and envelopes are created in
+"Gestion". Without any virtual portfolio the page shows only "Gestion"; envelopes and deposits need a portfolio. New
+`src/scripts/seed_demo.py` rebuilds the demo account user / user: real portfolio (PEA Boursorama, CTO Trade
+Republic, PER Linxea), virtual portfolios "Tech US 50k" (CTO Tech, PEA Europe) and "Dividendes 30k" (Rendement),
+deposits and purchases spread over ~13 months, daily history valued with real Yahoo closes.
