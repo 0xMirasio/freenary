@@ -107,8 +107,8 @@ const virtualTable = document.body.dataset.page==='virtual'?createPositionTable(
   table:$('#virtualPositionsTable'),body:$('#virtualPositions'),search:$('#virtualSearchInput'),groupButton:$('#virtualGroupToggle'),variationSelect:$('#virtualVariationSelect'),
   priceDigits:2, quantityDigits:2,
   emptyText:'Votre portefeuille virtuel est vide. Simulez un achat pour ajouter une position.',
-  actions:p=>p.isCash?`<div class="position-row-actions"><button type="button" class="soft-button edit-cash" data-currency="${p.currency}">Modifier</button></div>`:`<div class="position-row-actions"><button type="button" class="soft-button edit-position" data-index="${p.originalIndex}">Modifier</button><button type="button" class="soft-button sell-position" data-index="${p.originalIndex}">Supprimer / vendre</button></div>`,
-  onAction:event=>{const cash=event.target.closest('.edit-cash');if(cash)return openCashDialog(cash.dataset.currency);const button=event.target.closest('.edit-position,.sell-position');if(button)openPosition(data.positions[Number(button.dataset.index)],button.classList.contains('edit-position')?'edit':'sell');}
+  actions:p=>p.isCash?`<div class="position-row-actions"><button type="button" class="soft-button edit-cash" data-currency="${p.currency}" data-group="${escape(p.group)}">Modifier</button></div>`:`<div class="position-row-actions"><button type="button" class="soft-button edit-position" data-index="${p.originalIndex}">Modifier</button><button type="button" class="soft-button sell-position" data-index="${p.originalIndex}">Supprimer / vendre</button></div>`,
+  onAction:event=>{const cash=event.target.closest('.edit-cash');if(cash)return openCashDialog(cash.dataset.group,cash.dataset.currency);const button=event.target.closest('.edit-position,.sell-position');if(button)openPosition(data.positions[Number(button.dataset.index)],button.classList.contains('edit-position')?'edit':'sell');}
 }):null;
 
 const allocations = document.body.dataset.page==='virtual'?{
@@ -117,14 +117,15 @@ const allocations = document.body.dataset.page==='virtual'?{
   asset: mountAllocation({donut:$('#assetDonut'),legend:$('#assetLegend'),idle:items=>({value:String(items.length),label:'lignes'})})
 }:null;
 
-/* Liquidities appear as ordinary lines of the investments table: one per currency. */
-function liquidityLines(account) {
-  const line=(currency,amount,rate)=>({
+/* Liquidities appear as ordinary lines of the investments table: one per envelope (EUR, and USD when held). */
+function liquidityLines(account, envelopeList=[]) {
+  const rate=account.usd_rate||1;
+  const line=(group,currency,amount,fx)=>({
     id:currency==='USD'?'LIQUIDITY_USD':'LIQUIDITY_EURO',identifier:currency==='USD'?'LIQUIDITY_USD':'LIQUIDITY_EURO',
-    name:currency==='USD'?'Liquidités (USD)':'Liquidités',symbol:currency,group:'Liquidités',sector:'Liquidités',
-    shares:amount,price:1,currency,fx:rate,value:amount*rate,cost:amount*rate,totalReturn:0,totalReturnPercent:0,isCash:true
+    name:currency==='USD'?'Liquidités (USD)':'Liquidités',symbol:currency,group,sector:'Liquidités',
+    shares:amount,price:1,currency,fx,value:amount*fx,cost:amount*fx,totalReturn:0,totalReturnPercent:0,isCash:true
   });
-  return [line('EUR',account.cash,1),...(account.cash_usd>0?[line('USD',account.cash_usd,account.usd_rate||1)]:[])];
+  return envelopeList.flatMap(envelope=>[line(envelope.name,'EUR',envelope.cash||0,1),...(envelope.cashUsd>0?[line(envelope.name,'USD',envelope.cashUsd,rate)]:[])]);
 }
 
 function renderVirtualDividends() {
@@ -134,12 +135,13 @@ function renderVirtualDividends() {
 }
 
 const cashDialog=$('#cashDialog');
-let editingCurrency='EUR';
-function openCashDialog(currency) {
-  editingCurrency=currency;
-  $('#cashTitle').textContent=`Liquidités virtuelles ${currency}`;
+let editingCurrency='EUR',editingGroup='';
+function openCashDialog(group,currency) {
+  editingCurrency=currency;editingGroup=group;
+  const envelope=(data.envelopes||[]).find(item=>item.name===group)||{};
+  $('#cashTitle').textContent=`Liquidités ${currency} · ${group}`;
   $('#cashLabel').textContent=`Montant disponible (${currency==='USD'?'USD $':'EUR €'})`;
-  $('#cashForm').elements.amount.value=currency==='USD'?data.account.cash_usd:data.account.cash;
+  $('#cashForm').elements.amount.value=currency==='USD'?(envelope.cashUsd||0):(envelope.cash||0);
   $('#cashError').textContent='';
   cashDialog.showModal();$('#cashForm').elements.amount.select();
 }
@@ -207,7 +209,7 @@ function fillEnvelopeSelects(extra) {
 }
 function renderEnvelopes() {
   fillEnvelopeSelects();
-  $('#envelopeRows').innerHTML=(data.envelopes||[]).map(envelope=>`<tr><td><strong>${escape(envelope.name)}</strong></td><td>${money.format(envelope.value)}</td><td>${money.format(envelope.deposits)}</td><td>${envelope.lines}</td><td><div class="position-row-actions"><button type="button" class="soft-button" data-envelope-rename="${escape(envelope.name)}">Renommer</button><button type="button" class="soft-button" data-envelope-delete="${escape(envelope.name)}">Supprimer</button></div></td></tr>`).join('')||'<tr><td colspan="5" class="empty-paper">Aucune enveloppe.</td></tr>';
+  $('#envelopeRows').innerHTML=(data.envelopes||[]).map(envelope=>`<tr><td><strong>${escape(envelope.name)}</strong></td><td>${money.format(envelope.value)}</td><td>${money.format(envelope.cash||0)}${envelope.cashUsd>0?`<small class="table-note">${dollars.format(envelope.cashUsd)}</small>`:''}</td><td>${money.format(envelope.deposits)}</td><td>${envelope.lines}</td><td><div class="position-row-actions"><button type="button" class="soft-button" data-envelope-cash="${escape(envelope.name)}">Liquidités</button><button type="button" class="soft-button" data-envelope-rename="${escape(envelope.name)}">Renommer</button><button type="button" class="soft-button" data-envelope-delete="${escape(envelope.name)}">Supprimer</button></div></td></tr>`).join('')||'<tr><td colspan="6" class="empty-paper">Aucune enveloppe.</td></tr>';
 }
 
 function renderVirtual() {
@@ -238,7 +240,7 @@ function renderVirtual() {
     ...p,id:p.identifier,symbol:p.quoteSymbol||p.identifier,originalIndex:index,
     price:p.quotePrice===null||p.quotePrice===undefined?p.price:p.quotePrice,currency:p.quoteCurrency||'EUR',
     totalReturn:p.gain,totalReturnPercent:p.gainPercent
-  })).concat(liquidityLines(data.account));
+  })).concat(liquidityLines(data.account,data.envelopes||[]));
   virtualTable.update(lines,data.value);
   allocations.group.update(aggregate(lines,'group'),data.value);
   allocations.sector.update(aggregate(lines,'sector'),data.value);
@@ -510,6 +512,7 @@ if($('#createForm')) {
   });});
   $('#envelopeRows').addEventListener('click',event=>{
     const button=event.target.closest('button');if(!button)return;
+    if(button.dataset.envelopeCash!==undefined)return openCashDialog(button.dataset.envelopeCash,'EUR');
     const name=button.dataset.envelopeRename??button.dataset.envelopeDelete;
     if(button.dataset.envelopeRename!==undefined){
       const next=window.prompt('Nouveau nom de l’enveloppe',name);if(next===null||next.trim()===name)return;
@@ -563,7 +566,7 @@ if($('#cashForm')) {
   for(const selector of ['#closeCash','#cancelCash']) $(selector).addEventListener('click',()=>cashDialog.close());
   $('#cashForm').addEventListener('submit',event=>{event.preventDefault();action($('#cashForm').querySelector('button[type="submit"]'),async()=>{
     try {
-      await api('/api/virtual/cash',{currency:editingCurrency,amount:$('#cashForm').elements.amount.value});
+      await api('/api/virtual/cash',{group:editingGroup,currency:editingCurrency,amount:$('#cashForm').elements.amount.value});
       cashDialog.close();await load();message('Liquidités mises à jour.');
     } catch(error) { if(cashDialog.open)$('#cashError').textContent=error.message;else message(error.message,true); }
   });});

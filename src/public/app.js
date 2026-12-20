@@ -34,7 +34,7 @@ const envelopeChart = mountEnvelopeChart($('#envelopeChart'));
 const positionsTable = createPositionTable({
   table:$('#positionsTable'),body:$('#assetRows'),search:$('#searchInput'),groupButton:$('#groupToggle'),variationSelect:$('#variationSelect'),
   actions:asset=>asset.isCash
-    ?`<div class="position-row-actions"><button type="button" class="soft-button real-edit-cash" data-index="${asset.originalIndex}">Modifier</button><button type="button" class="soft-button real-remove-cash" data-index="${asset.originalIndex}">Supprimer</button></div>`
+    ?`<div class="position-row-actions"><button type="button" class="soft-button real-edit-cash" data-index="${asset.originalIndex}">Modifier</button>${asset.empty?'':`<button type="button" class="soft-button real-remove-cash" data-index="${asset.originalIndex}">Supprimer</button>`}</div>`
     :`<div class="position-row-actions">
     <button type="button" class="soft-button real-edit-position" data-index="${asset.originalIndex}">Modifier</button>
     <button type="button" class="soft-button real-sell-position" data-index="${asset.originalIndex}">Vendre</button>
@@ -42,7 +42,7 @@ const positionsTable = createPositionTable({
   onAction:event=>{
     const button=event.target.closest('.real-edit-position,.real-sell-position,.real-remove-cash,.real-edit-cash');
     if (!button) return;
-    const asset=portfolio.assets[Number(button.dataset.index)];
+    const asset=tableLines[Number(button.dataset.index)];
     if (button.classList.contains('real-remove-cash')) removeRealCash(asset, button);
     else if (button.classList.contains('real-edit-cash')) openCashDialog(asset);
     else if (button.classList.contains('real-edit-position')) openRealEdit(asset);
@@ -50,7 +50,16 @@ const positionsTable = createPositionTable({
   },
   onAccount:openAccount,emptyText:'Votre portefeuille est vide. Importez un CSV pour ajouter vos investissements.'
 });
-function renderAssets() { positionsTable.update(portfolio.assets.map((asset,index)=>({...asset,originalIndex:index})),portfolio.value); }
+// One liquidity line per envelope, at 0 € when the envelope holds no cash yet.
+let tableLines=[];
+function renderAssets() {
+  const held=new Set(portfolio.assets.filter(asset=>asset.isCash&&asset.currency==='EUR').map(asset=>asset.group));
+  const empty=(portfolio.envelopes||[]).filter(envelope=>!held.has(envelope.name)).map(envelope=>({
+    id:'LIQUIDITY_EURO',name:'Liquidités',symbol:'EUR',group:envelope.name,sector:'Liquidités',shares:0,price:1,currency:'EUR',fx:1,
+    value:0,cost:0,totalReturn:0,totalReturnPercent:0,isCash:true,empty:true,variations:{}}));
+  tableLines=[...portfolio.assets,...empty];
+  positionsTable.update(tableLines.map((asset,index)=>({...asset,originalIndex:index})),portfolio.value);
+}
 
 async function removeRealCash(asset, button) {
   const amount = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), {style:'currency', currency:asset.currency||'EUR'}).format(asset.shares);
@@ -116,7 +125,7 @@ function fillEnvelopeSelects(extra) {
 }
 function renderEnvelopes() {
   fillEnvelopeSelects();
-  $('#envelopeRows').innerHTML=(portfolio.envelopes||[]).map(envelope=>`<tr><td><strong>${escapeHtml(envelope.name)}</strong></td><td>${envelopeEuro.format(envelope.value)}</td><td>${envelopeEuro.format(envelope.cash)}</td><td>${envelopeEuro.format(envelope.deposits)}</td><td>${envelope.lines}</td><td><div class="position-row-actions"><button type="button" class="soft-button" data-envelope-rename="${escapeHtml(envelope.name)}">Renommer</button><button type="button" class="soft-button" data-envelope-delete="${escapeHtml(envelope.name)}">Supprimer</button></div></td></tr>`).join('')||'<tr><td colspan="6" class="empty-paper">Aucune enveloppe.</td></tr>';
+  $('#envelopeRows').innerHTML=(portfolio.envelopes||[]).map(envelope=>`<tr><td><strong>${escapeHtml(envelope.name)}</strong></td><td>${envelopeEuro.format(envelope.value)}</td><td>${envelopeEuro.format(envelope.cashEur||0)}${envelope.cashUsd>0?`<small class="table-note">${envelope.cashUsd.toLocaleString(globalThis.LOCALE||'fr-FR',{style:'currency',currency:'USD'})}</small>`:''}</td><td>${envelopeEuro.format(envelope.deposits)}</td><td>${envelope.lines}</td><td><div class="position-row-actions"><button type="button" class="soft-button" data-envelope-cash="${escapeHtml(envelope.name)}">Liquidités</button><button type="button" class="soft-button" data-envelope-rename="${escapeHtml(envelope.name)}">Renommer</button><button type="button" class="soft-button" data-envelope-delete="${escapeHtml(envelope.name)}">Supprimer</button></div></td></tr>`).join('')||'<tr><td colspan="6" class="empty-paper">Aucune enveloppe.</td></tr>';
 }
 async function postPortfolio(path, body) {
   const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -137,6 +146,7 @@ $('#envelopeCreateForm').addEventListener('submit',async event=>{
 });
 $('#envelopeRows').addEventListener('click',async event=>{
   const button=event.target.closest('button');if(!button)return;
+  if(button.dataset.envelopeCash!==undefined){const envelope=(portfolio.envelopes||[]).find(item=>item.name===button.dataset.envelopeCash);return openCashDialog({group:envelope.name,currency:'EUR',shares:envelope.cashEur||0});}
   const name=button.dataset.envelopeRename??button.dataset.envelopeDelete;
   try{
     if(button.dataset.envelopeRename!==undefined){const next=window.prompt('Nouveau nom de l’enveloppe',name);if(next===null||next.trim()===name)return;await postPortfolio('/api/portfolio/envelope',{action:'rename',name,newName:next});toast('Enveloppe renommée');}

@@ -119,6 +119,10 @@ class VirtualGroupSectorTests(unittest.TestCase):
             self.paper.trade(2, {'identifier': 'TEST', 'side': 'buy', 'shares': 1, 'price': 10, 'group': 'CTO'})
         for name in ('CTO', 'PEA'):
             self.paper.envelope(2, {'action': 'create', 'name': name})
+        with self.assertRaises(ValueError):  # cash belongs to an envelope: CTO has none yet
+            self.paper.trade(2, {'identifier': 'TEST', 'side': 'buy', 'shares': 1, 'price': 10, 'group': 'CTO'})
+        for name in ('CTO', 'PEA'):
+            self.paper.deposit(2, {'group': name, 'amount': 100})
         self.paper.trade(2, {'identifier': 'TEST', 'side': 'buy', 'shares': 1, 'price': 10, 'group': 'CTO', 'sector': 'Tech'})
         self.paper.trade(2, {'identifier': 'TEST', 'side': 'buy', 'shares': 1, 'price': 10, 'group': 'CTO', 'sector': 'Autre'})
         self.assertEqual(self.position('CTO')['sector'], 'Tech')
@@ -137,7 +141,18 @@ class VirtualGroupSectorTests(unittest.TestCase):
         data = self.paper.portfolio(2)
         self.assertEqual((data['account']['cash'], data['depositTotal']), (1500, 1500))
         self.paper.envelope(2, {'action': 'rename', 'name': 'Virtuel', 'newName': 'Test'})
-        self.assertEqual(self.paper.portfolio(2)['envelopes'], [{'name': 'Test', 'value': 0, 'lines': 0, 'deposits': 1500}])
+        self.assertEqual(self.paper.portfolio(2)['envelopes'], [{'name': 'Test', 'cash': 1500, 'cashUsd': 0, 'value': 1500, 'lines': 0, 'deposits': 1500}])
+        self.paper.envelope(2, {'action': 'create', 'name': 'PEA'})
+        self.paper.deposit(2, {'group': 'PEA', 'amount': 100})
+        self.paper.trade(2, {'identifier': 'TEST', 'side': 'buy', 'shares': 1, 'price': 60, 'group': 'PEA'})
+        envelopes = {e['name']: e for e in self.paper.portfolio(2)['envelopes']}
+        self.assertEqual((envelopes['PEA']['cash'], envelopes['Test']['cash']), (40, 1500))
+        self.paper.set_cash(2, {'group': 'Test', 'currency': 'EUR', 'amount': 700})
+        data = self.paper.portfolio(2)
+        self.assertEqual(data['account']['cash'], 740)  # the account total is the sum of the envelopes
+        self.assertEqual(sum(e['value'] for e in data['envelopes']), data['value'])  # cash lines belong to envelopes
+        with self.assertRaises(ValueError):  # not empty: cash left
+            self.paper.envelope(2, {'action': 'delete', 'name': 'Test'})
 
 
 if __name__ == '__main__':

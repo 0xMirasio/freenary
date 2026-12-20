@@ -149,6 +149,7 @@ class BookTests(unittest.TestCase):
         self.call('/api/virtual/portfolios/create', {'name': 'A', 'initialCash': 1000})
         other = self.call('/api/virtual/portfolios/create', {'name': 'B', 'initialCash': 1000})[1]['portfolio']
         self.call('/api/virtual/envelope', {'portfolio': other, 'action': 'create', 'name': 'PEA Test'})
+        self.call('/api/virtual/deposit', {'portfolio': other, 'group': 'PEA Test', 'amount': 50})
         self.call('/api/virtual/trade', {'portfolio': other, 'identifier': 'NVDA', 'side': 'buy', 'shares': 1, 'price': 10, 'group': 'PEA Test', 'sector': 'Semi-conducteurs'})
         status, data = self.call('/api/suggestions')
         self.assertEqual(status, 200)

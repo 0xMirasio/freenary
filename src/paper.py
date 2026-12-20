@@ -164,6 +164,9 @@ class PaperService:
         timestamp = max(int(time.time()*1000), last+1)
         db.execute('INSERT INTO paper_snapshots VALUES(?,?,?)', (user_id,timestamp,value))
         db.execute('INSERT INTO paper_asset_snapshots SELECT user_id,identifier,group_name,?,shares*price FROM paper_positions WHERE user_id=?',(timestamp,user_id))
+        # Each envelope's cash too, so an envelope's history is its full value (positions + liquidity).
+        db.execute("INSERT OR REPLACE INTO paper_asset_snapshots SELECT user_id,'LIQUIDITY_EURO',name,?,cash+cash_usd*? FROM paper_envelopes WHERE user_id=?",
+                   (timestamp,account['usd_rate'],user_id))
 
     def create(self, user_id, initial_cash):
         initial_cash = positive_number(initial_cash, 'Capital initial')
@@ -239,7 +242,9 @@ class PaperService:
     def _open_with_deposit(db, key, amount, now):
         """A new portfolio starts with its "Virtuel" envelope and its initial capital as first deposit."""
         envelopes.ensure(db, 'virtual', key, envelopes.DEFAULT_VIRTUAL)
-        envelopes.record_deposit(db, 'virtual', key, envelopes.require(db, 'virtual', key, envelopes.DEFAULT_VIRTUAL), amount, now)
+        group = envelopes.require(db, 'virtual', key, envelopes.DEFAULT_VIRTUAL)
+        envelopes.record_deposit(db, 'virtual', key, group, amount, now)
+        envelopes.set_virtual_cash(db, key, group, 'EUR', amount)
 
     # ---------- envelopes and deposits of a virtual portfolio ----------
     def deposit(self, key, data):
@@ -249,7 +254,7 @@ class PaperService:
             if not db.execute('SELECT 1 FROM paper_accounts WHERE user_id=?', (key,)).fetchone():
                 raise ValueError('Créez d’abord votre portefeuille virtuel.')
             group = envelopes.require(db, 'virtual', key, data.get('group'))
-            db.execute('UPDATE paper_accounts SET cash=cash+? WHERE user_id=?', (amount, key))
+            envelopes.add_virtual_cash(db, key, group, eur=amount)
             envelopes.record_deposit(db, 'virtual', key, group, amount)
             self.snapshot(db, key)
 
@@ -269,6 +274,8 @@ class PaperService:
             if action == 'delete':
                 if db.execute('SELECT 1 FROM paper_positions WHERE user_id=? AND group_name=?', (key, name)).fetchone():
                     raise ValueError(f'L’enveloppe « {name} » contient encore des positions : vendez-les ou déplacez-les d’abord.')
+                if any(value > 1e-9 for value in envelopes.virtual_cash(db, key, name)):
+                    raise ValueError(f'L’enveloppe « {name} » contient encore des liquidités : mettez-les à 0 d’abord.')
                 db.execute('DELETE FROM paper_envelopes WHERE user_id=? AND name=?', (key, name))
                 return None
             raise ValueError('Action d’enveloppe inconnue.')
@@ -308,7 +315,7 @@ class PaperService:
             # A sale may target a position whose envelope predates envelope management.
             group = envelopes.require(db, 'virtual', user_id, data.get('group') or envelopes.DEFAULT_VIRTUAL) if side == 'buy' else str(data.get('group') or envelopes.DEFAULT_VIRTUAL)[:200]
             position = db.execute('SELECT * FROM paper_positions WHERE user_id=? AND identifier=? AND group_name=?', (user_id,identifier,group)).fetchone()
-            cash, cash_usd = account['cash'], account['cash_usd']
+            cash, cash_usd = envelopes.virtual_cash(db, user_id, group)  # the envelope's own liquidity
             quantity, cost = (position['shares'], position['cost']) if position else (0,0)
             if side == 'sell' and data.get('sellAll') is True:
                 shares = quantity
@@ -320,28 +327,25 @@ class PaperService:
                 from_usd = min(cash_usd, shares*original_price) if currency == 'USD' else 0.0
                 from_eur = amount - from_usd*rate
                 if from_eur > cash + 1e-8:
-                    raise ValueError('Liquidités virtuelles insuffisantes.')
+                    raise ValueError(f'Liquidités insuffisantes dans « {group} » ({cash:.2f} € disponibles pour {from_eur:.2f} €). Faites d’abord un versement.')
                 quantity, cost = quantity+shares, cost+amount
-                cash, cash_usd = max(0,cash-from_eur), max(0,cash_usd-from_usd)
+                cash_change = (-from_eur, -from_usd)
             else:
                 if not position or shares > quantity:
                     raise ValueError('Quantité supérieure à votre position virtuelle.')
                 cost = cost*(quantity-shares)/quantity
                 quantity = quantity-shares
-                if currency == 'USD':
-                    cash_usd += shares*original_price
-                else:
-                    cash += amount
+                cash_change = (0.0, shares*original_price) if currency == 'USD' else (amount, 0.0)
             if quantity <= 1e-12:
+                # The position goes; its past values stay in the envelope's history.
                 db.execute('DELETE FROM paper_positions WHERE user_id=? AND identifier=? AND group_name=?', (user_id,identifier,group))
-                db.execute('DELETE FROM paper_asset_snapshots WHERE user_id=? AND identifier=? AND group_name=?',(user_id,identifier,group))
             else:
                 name = position['name'] if position else str(data.get('name') or identifier)[:120]
                 sector = (position['sector'] if position else '') or sector_value(data.get('sector'))  # an existing sector is kept
                 db.execute('INSERT INTO paper_positions(user_id,identifier,name,shares,cost,price,quoted_at,group_name,sector) VALUES(?,?,?,?,?,?,0,?,?) ON CONFLICT(user_id,identifier,group_name) DO UPDATE SET name=excluded.name,shares=excluded.shares,cost=excluded.cost,price=excluded.price,quoted_at=0,sector=excluded.sector',
                            (user_id,identifier,name,quantity,cost,price,group,sector))
-            db.execute("UPDATE paper_accounts SET cash=?,cash_usd=?,usd_rate=CASE WHEN ?='USD' THEN ? ELSE usd_rate END WHERE user_id=?",
-                       (cash,cash_usd,currency,rate,user_id))
+            envelopes.add_virtual_cash(db, user_id, group, *cash_change)
+            db.execute("UPDATE paper_accounts SET usd_rate=CASE WHEN ?='USD' THEN ? ELSE usd_rate END WHERE user_id=?", (currency,rate,user_id))
             db.execute('INSERT INTO paper_trades(user_id,identifier,side,shares,price,recorded_at,group_name,currency,original_price,fx_rate) VALUES(?,?,?,?,?,?,?,?,?,?)',
                        (user_id,identifier,side,shares,price,int(time.time()*1000),group,currency,original_price,rate))
             self.snapshot(db,user_id)
@@ -352,12 +356,13 @@ class PaperService:
         if currency not in ('EUR', 'USD'):
             raise ValueError('Choisissez EUR ou USD.')
         amount = positive_number(data.get('amount'), 'Montant des liquidités', allow_zero=True)
-        column = 'cash' if currency == 'EUR' else 'cash_usd'
         with self.lock(user_id), self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             if not db.execute('SELECT 1 FROM paper_accounts WHERE user_id=?', (user_id,)).fetchone():
                 raise ValueError('Créez d’abord votre portefeuille virtuel.')
-            db.execute(f'UPDATE paper_accounts SET {column}=? WHERE user_id=?', (amount, user_id))
+            # The liquidity of one envelope (the "Virtuel" envelope when none is given, as before v1.5.3).
+            group = envelopes.require(db, 'virtual', user_id, data.get('group') or envelopes.DEFAULT_VIRTUAL)
+            envelopes.set_virtual_cash(db, user_id, group, currency, amount)
             self.snapshot(db, user_id)
 
     def import_positions(self, user_id, positions, cash, text, filename):
@@ -376,6 +381,8 @@ class PaperService:
                            (user_id,p['identifier'],p['name'],p['shares'],p['cost'],p['price'],p['quoted_at'],p['group'],sector_value(p.get('sector'))))
             db.execute('INSERT INTO paper_imports VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET csv_text=excluded.csv_text,filename=excluded.filename,imported_at=excluded.imported_at',
                        (user_id,text,filename[:200],int(time.time()*1000)))
+            db.execute('UPDATE paper_envelopes SET cash=0,cash_usd=0 WHERE user_id=?',(user_id,))
+            envelopes.reconcile_virtual(db,user_id)  # the imported cash goes to the "Virtuel" envelope
             self.snapshot(db,user_id)
 
     def edit_position(self, user_id, data):
@@ -428,6 +435,7 @@ class PaperService:
                 db.execute(f'DELETE FROM {table} WHERE user_id=?',(user_id,))
             db.execute('UPDATE paper_accounts SET initial_cash=?,cash=?,cash_usd=0,created_at=? WHERE user_id=?',
                        (initial_cash,initial_cash,int(time.time()*1000),user_id))
+            db.execute('UPDATE paper_envelopes SET cash=0,cash_usd=0 WHERE user_id=?',(user_id,))
             self._open_with_deposit(db, user_id, initial_cash, int(time.time()*1000))
             self.snapshot(db,user_id)
 
@@ -521,7 +529,10 @@ class PaperService:
             with self.connect() as db:
                 deposit_list = envelopes.deposits(db, 'virtual', user_id)
                 envelope_names = envelopes.names(db, 'virtual', user_id)
-            envelope_rows = [{'name':name,'value':sum(p['value'] for p in positions if p['group_name']==name),
+                envelope_cash = {name: envelopes.virtual_cash(db, user_id, name) for name in envelope_names}
+            rate = account['usd_rate'] or 1
+            envelope_rows = [{'name':name,'cash':envelope_cash[name][0],'cashUsd':envelope_cash[name][1],
+                              'value':sum(p['value'] for p in positions if p['group_name']==name)+envelope_cash[name][0]+envelope_cash[name][1]*rate,
                               'lines':sum(1 for p in positions if p['group_name']==name),
                               'deposits':sum(d['amount'] for d in deposit_list if d['group']==name)} for name in envelope_names]
             return {'account':account,'positions':positions,'trades':trades,'series':series,'accountSeries':account_series,

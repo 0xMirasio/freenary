@@ -648,6 +648,8 @@ def real_view(user_id, force=False):
         mine = [a for a in assets if a.get("group") == name]
         rows.append({"name": name, "value": sum(a["value"] for a in mine if a.get("value") is not None),
                      "cash": sum(a["value"] for a in mine if a.get("isCash") and a.get("value") is not None),
+                     "cashEur": sum(a["shares"] for a in mine if a.get("isCash") and a.get("currency") == "EUR"),
+                     "cashUsd": sum(a["shares"] for a in mine if a.get("isCash") and a.get("currency") == "USD"),
                      "lines": sum(1 for a in mine if not a.get("isCash")),
                      "deposits": sum(d["amount"] for d in deposits if d["group"] == name)})
     return {**portfolio, "envelopes": rows, "deposits": deposits, "depositTotal": sum(d["amount"] for d in deposits)}

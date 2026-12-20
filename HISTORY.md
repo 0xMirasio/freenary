@@ -77,3 +77,13 @@ its envelope's cash (dollars first for a dollar purchase) and refused without en
 virtual portfolio records its initial capital as a deposit. Dashboard: total deposits and value − deposits gap, a blue
 dashed line of cumulated deposits on the value chart and per envelope, and small toggles on the charts (Plus haut,
 Plus bas, Versements, Texte %), kept in the view state.
+
+## 1.5.3
+
+Liquidity per envelope. "Gestion" can set each envelope's available cash (real and virtual), and "Mes investissements"
+shows one liquidity line per envelope (at 0 € when empty). Virtual cash now belongs to envelopes like real cash: a
+purchase uses its envelope's cash, a sale or a deposit credits it, the portfolio cash is their sum; existing virtual
+cash went to the "Virtuel" envelope. Fixes: a virtual envelope's value now includes its cash (US_Tech_b100k "Virtuel"
+= 104 184,70 € = the portfolio, not 103 989,66 €), and its history includes the cash too, rebuilt from past snapshots
+(the "Par enveloppe" low was 18 970 € instead of 90 947 €); a fully sold position keeps its past values in its envelope's
+history.
