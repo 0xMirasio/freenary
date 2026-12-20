@@ -2,7 +2,7 @@ import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-
 import { mountPerformanceCharts } from '/perf-charts.js?v=20261220-v140';
 import { createPositionTable } from '/positions.js?v=20261203-v120';
 import { nativePriceOnlyMarkup } from '/quotes.js?v=20261202-shared-performance';
-import { renderPerformanceSummary } from '/stats.js?v=20261202-operation-history-v1';
+import { renderPerformanceSummary } from '/stats.js?v=20261220-v141';
 import { aggregate, compactEuro, mountAllocation } from '/allocation.js?v=20261203-v120';
 import { mountTabs } from '/tabs.js?v=20261203-v120';
 const euro = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
@@ -127,7 +127,7 @@ function renderRealHistory() {
       ?dollars.format(trade.shares*trade.original_price)+`<small class="table-note">${amount}</small>`:amount;
     return `<tr><td>${new Date(trade.recorded_at).toLocaleString((globalThis.LOCALE||'fr-FR'),{dateStyle:'short',timeStyle:'short'})}</td>
       <td><span class="trade-side ${trade.side==='buy'?'buy':trade.side==='sell'?'sell':''}">${labels[trade.side]||'Opération'}</span></td>
-      <td>${escapeHtml(trade.identifier)}<small class="table-note">${escapeHtml(trade.name)} · ${escapeHtml(trade.group_name)}</small></td>
+      <td><div class="journal-asset"><img class="journal-icon" src="/icons/${encodeURIComponent(trade.identifier)}.png" alt="" onerror="this.remove()"><div><strong>${escapeHtml(trade.name||trade.identifier)}</strong><small class="table-note">${trade.name?escapeHtml(trade.identifier)+' · ':''}${escapeHtml(trade.group_name)}</small></div></div></td>
       <td>${operationNumber.format(trade.shares)}</td><td>${tradePrice(trade)}${trade.side==='edit'?'<small class="table-note">Nouveau PRU</small>':''}</td>
       <td>${total}</td></tr>`;
   }).join('') || '<tr><td colspan="6" class="empty-paper">Vos opérations et corrections apparaîtront ici.</td></tr>';

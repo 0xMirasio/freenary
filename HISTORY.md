@@ -23,12 +23,15 @@ down with the % above each bar. Duplicate 1A period removed (same as YTD). Highe
 on the value and performance charts (not on the comparison). Same bars on the comparison, one colour per portfolio.
 "Bilan des positions" synthesis moved to the bottom of "Mes investissements"; the tab becomes "Historique".
 
+## 1.4.1
+
+Explanatory sub-texts removed (comparison base and explanation, "Somme des plus et moins-values latentes…",
+"Variation du cours appliquée…", "Saisissez l'ISIN ou le ticker…", "Valeurs au dernier cours connu…", dialog
+help lines). Column "Prix actuel · devise de cotation" → "Prix actuel". Real and virtual journals show the logo (when
+saved) and the stock name, then identifier · envelope.
+
 ## Planned
 
-- **1.4.1** — Remove explanatory sub-texts (comparison base and explanation, "Somme des plus et moins-values
-  latentes…", "Variation du cours appliquée…", "Saisissez l'ISIN ou le ticker…", "Valeurs au dernier cours
-  connu…") and don't add new ones. Column "Prix actuel · devise de cotation" → "Prix actuel". Journal of operations:
-  show the stock name and logo when known.
 - **1.4.2** — "Ajouter une opération" (virtual): default envelope "Virtuel". Autocomplete envelopes and sectors from
   saved values (e.g. "CTO De" → "CTO Degiro", "Neo" → "Neoclouds").
 - **1.4.3** — Avoid re-syncing on every tab / page switch when nothing changed: cache data (server and browser) and

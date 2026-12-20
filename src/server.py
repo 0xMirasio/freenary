@@ -950,6 +950,24 @@ def enrich_virtual(data, user_id=None):
                 rate = account.get("usd_rate") or 1.0 if currency == "USD" else 1.0
             position["upcomingDividends"].append({"date": event["date"], "amountPerShare": event["amount"] * rate,
                                                   "source": event["source"], "sourceUrl": event.get("sourceUrl"), "estimated": False})
+    # Journal: the stock name of each operation, also for positions sold since.
+    names = {p["identifier"]: p.get("name") for p in data.get("positions", []) if p.get("name")}
+    if user_id is not None and data.get("trades"):
+        with db_connect() as db:
+            for row in db.execute("SELECT identifier,name FROM real_trades WHERE user_id=? ORDER BY id", (user_id,)):
+                names.setdefault(row["identifier"], row["name"])
+        source = source_for(user_id)
+        with CACHE_LOCK:
+            cached_real = CACHE.get(str(source)) if source else None
+        for asset in ((cached_real or {}).get("value") or {}).get("assets", []):
+            names.setdefault(asset["id"], asset.get("name"))
+        resolved = {key[0]: value.get("name") for key, value in list(RESOLUTION_CACHE.items()) if value.get("name")}
+    else:
+        resolved = {}
+    for trade in data.get("trades", []):
+        identifier = trade["identifier"]
+        name = names.get(identifier) or resolved.get(identifier)
+        trade["name"] = name if name and name != identifier else None
     return data
 
 

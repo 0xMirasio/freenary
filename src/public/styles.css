@@ -166,3 +166,5 @@ table{min-width:1240px}th:nth-last-child(-n+7),td:nth-last-child(-n+7){text-alig
 @media(max-width:1050px){.perf-grid{grid-template-columns:1fr}}
 @media(max-width:700px){.perf-card{padding:72px 18px 18px}.perf-card .card-heading{padding-right:0}.perf-card .perf-tabs{left:17px;right:17px;top:18px;justify-content:space-between}.perf-card .perf-wrap{height:230px}}
 .comparison-wrap{height:clamp(280px,48vh,520px)}.comparison-wrap svg.comparison-chart{height:100%!important;max-height:none!important;min-height:0!important;margin:0}
+.journal-asset{display:flex;align-items:center;gap:10px}.journal-asset strong{font-weight:600}.journal-icon{width:26px;height:26px;border-radius:8px;object-fit:contain;background:#fff;flex-shrink:0}
+td:has(>.journal-asset){text-align:left}.journal-asset{text-align:left}

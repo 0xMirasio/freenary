@@ -3,7 +3,7 @@ import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-
 import { mountPerformanceCharts, drawLines } from '/perf-charts.js?v=20261220-v140';
 import { createPositionTable } from '/positions.js?v=20261203-v120';
 import { formatNativePrice } from '/quotes.js?v=20261202-shared-performance';
-import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=20261202-operation-history-v1';
+import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=20261220-v141';
 import { aggregate, compactEuro, mountAllocation } from '/allocation.js?v=20261203-v120';
 import { mountTabs } from '/tabs.js?v=20261203-v120';
 import { comparisonPeriods, comparisonSeriesForPeriod } from '/comparison.js?v=20261220-v140';
@@ -16,6 +16,8 @@ const escape = value => String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&
 const signed = value => `${value>=0?'+':'−'}${money.format(Math.abs(value))}`;
 const pct = value => Number.isFinite(value) ? `${value>=0?'+':''}${number.format(value)} %` : '—';
 const date = timestamp => new Date(timestamp).toLocaleString((globalThis.LOCALE||'fr-FR'),{dateStyle:'short',timeStyle:'short'});
+// Journal cell: logo when one was saved, stock name, then identifier and envelope.
+const journalAsset = (identifier,name,group) => `<div class="journal-asset"><img class="journal-icon" src="/icons/${encodeURIComponent(identifier)}.png" alt="" onerror="this.remove()"><div><strong>${escape(name||identifier)}</strong><small class="table-note">${name?escape(identifier)+' · ':''}${escape(group)}</small></div></div>`;
 const journalPrice = t => t.currency==='USD' ? `${dollars.format(t.original_price)}<small class="table-note">${money.format(t.price)} · 1 USD = ${number.format(t.fx_rate)} EUR</small>` : money.format(t.price);
 let data;
 let busy = false;
@@ -218,7 +220,7 @@ function renderVirtual() {
   allocations.asset.update(aggregate(lines,'id',(id,line)=>line.name||id),data.value);
   renderVirtualDividends();
   const pages=Math.max(1,Math.ceil(data.trades.length/50));historyPage=Math.min(historyPage,pages);const operations=data.trades.slice((historyPage-1)*50,historyPage*50);
-  $('#tradeHistory').innerHTML=operations.length?operations.map(t=>`<tr><td>${date(t.recorded_at)}</td><td><span class="trade-side ${t.side==='buy'?'buy':'sell'}">${t.side==='buy'?'Achat':t.side==='edit'?'Correction':'Vente'}</span></td><td>${escape(t.identifier)}<small class="table-note">${escape(t.group_name||'Virtuel')}</small></td><td>${number.format(t.shares)}</td><td>${journalPrice(t)}${t.side==='edit'?'<small class="table-note">Nouveau PRU</small>':''}</td><td>${t.currency==='USD'?dollars.format(t.shares*t.original_price)+'<small class="table-note">'+money.format(t.shares*t.price)+'</small>':money.format(t.shares*t.price)}${t.side==='edit'?'<small class="table-note">Coût corrigé, sans flux</small>':''}</td></tr>`).join(''):'<tr><td colspan="6" class="empty-paper">Vos opérations simulées et corrections apparaîtront ici.</td></tr>';
+  $('#tradeHistory').innerHTML=operations.length?operations.map(t=>`<tr><td>${date(t.recorded_at)}</td><td><span class="trade-side ${t.side==='buy'?'buy':'sell'}">${t.side==='buy'?'Achat':t.side==='edit'?'Correction':'Vente'}</span></td><td>${journalAsset(t.identifier,t.name,t.group_name||'Virtuel')}</td><td>${number.format(t.shares)}</td><td>${journalPrice(t)}${t.side==='edit'?'<small class="table-note">Nouveau PRU</small>':''}</td><td>${t.currency==='USD'?dollars.format(t.shares*t.original_price)+'<small class="table-note">'+money.format(t.shares*t.price)+'</small>':money.format(t.shares*t.price)}${t.side==='edit'?'<small class="table-note">Coût corrigé, sans flux</small>':''}</td></tr>`).join(''):'<tr><td colspan="6" class="empty-paper">Vos opérations simulées et corrections apparaîtront ici.</td></tr>';
   const nav=$('#virtualTradePages');nav.innerHTML=pages>1?`<button type="button" data-page="${Math.max(1,historyPage-1)}" ${historyPage===1?'disabled':''}>←</button>${Array.from({length:pages},(_,i)=>i+1).filter(p=>p===1||p===pages||Math.abs(p-historyPage)<=1).map((p,i,a)=>`${i&&p-a[i-1]>1?'<span>…</span>':''}<button type="button" data-page="${p}" class="${p===historyPage?'active':''}" ${p===historyPage?'aria-current="page"':''}>${p}</button>`).join('')}<button type="button" data-page="${Math.min(pages,historyPage+1)}" ${historyPage===pages?'disabled':''}>→</button>`:'';
   nav.onclick=event=>{const button=event.target.closest('[data-page]');if(button&&!button.disabled){historyPage=Number(button.dataset.page);renderVirtual();}};
   renderPerformanceSummary(data.positions,$('#performanceSummary'));
@@ -358,7 +360,6 @@ function renderComparison() {
     return kpi(v.name,colorOf(v.key),money.format(v.value),Number.isFinite(value)?pct(value):'—',(Number.isFinite(gap)?` · écart ${gap>=0?'+':''}${number.format(gap)} points vs réel`:'')+since);
   }).join('');
   $('#comparisonKpis').style.gridTemplateColumns=`repeat(${Math.min(4,virtuals.length+1)},minmax(0,1fr))`;
-  $('#comparisonStart').textContent=series.length?`${periodLabel} · Base au ${date(series[0].time)}. Chaque courbe part de 0 % à sa première observation de la période.${series.length===1?' Une seule observation disponible sur cette période.':''}`:data.series.length?`${periodLabel} · Aucun historique comparable sur cette période. Essayez une période plus longue.`:'La comparaison commencera dès que les portefeuilles auront une valeur positive.';
   $('#comparisonChart').setAttribute('aria-label',`Comparaison des portefeuilles en pourcentage sur la période ${periodLabel}`);
   $('#valuationWarning').hidden=!real.issues.length && !virtuals.some(v=>(v.positions||[]).some(p=>!p.quoteAvailable));
   // Same chart engine as the dashboards: real time axis (hours on 1J) and a tooltip listing every portfolio.
@@ -430,7 +431,7 @@ if($('#createForm')) {
       $('#tradeForm').reset();$('#tradeForm').elements.fxRate.required=false;$('#tradeForm').elements.fxRate.disabled=true;
       clearTimeout(quoteLookupTimer);quoteSequence++;tradeEditVersion++;if(quoteController)quoteController.abort();
       $('#tradeFxFields').hidden=true;$('#tradePriceLabel').textContent='Prix simulé / part (EUR €)';quoteName='';selectedPosition=undefined;
-      $('#quoteStatus').textContent='Prix de simulation en EUR. Utilisez « Cours actuel » ou saisissez votre prix.';updateTradePreview();
+      $('#quoteStatus').textContent='';updateTradePreview();
       await load();message('Simulation virtuelle réinitialisée avec le nouveau capital.');
     } catch(error) { if($('#resetSimulationDialog').open)$('#resetSimulationError').textContent=error.message;else message(error.message,true); }
   });});
@@ -497,7 +498,7 @@ if($('#createForm')) {
   $('#tradeForm').elements.identifier.addEventListener('input',()=>{
     clearTimeout(quoteLookupTimer);quoteSequence++;quoteName='';if(quoteController)quoteController.abort();
     $('#tradeForm').elements.price.value='';$('#tradeForm').elements.fxRate.value='';updateTradePreview();
-    $('#quoteStatus').textContent='Saisissez l’ISIN ou le ticker : le cours et sa devise seront détectés automatiquement.';
+    $('#quoteStatus').textContent='';
     const version=tradeEditVersion;
     if($('#tradeForm').elements.identifier.value.trim().length>=2)quoteLookupTimer=setTimeout(()=>lookupTrackerQuote(false,version),600);
   });
@@ -510,7 +511,7 @@ if($('#createForm')) {
     form.elements.price.value='';form.elements.fxRate.value='';
     form.elements.fxRate.required=usd;form.elements.fxRate.disabled=!usd;
     $('#tradeFxFields').hidden=!usd;$('#tradePriceLabel').textContent=usd?'Prix simulé / part (USD $)':'Prix simulé / part (EUR €)';
-    $('#quoteStatus').textContent='Saisissez un prix dans la devise choisie ou utilisez « Cours actuel ».';
+    $('#quoteStatus').textContent='';
     updateTradePreview();if(usd)action($('#fxButton'),loadTradeFx);
   });
 }
