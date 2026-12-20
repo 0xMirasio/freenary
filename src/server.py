@@ -822,7 +822,9 @@ def _build_portfolio(user_id, force=False):
     recorded_at = int(time.time() * 1000)
     with db_connect() as db:
         # Every uncached market fetch is an app observation. Cached responses never enter this block.
-        db.execute("INSERT OR REPLACE INTO portfolio_snapshots(user_id,recorded_at,value) VALUES(?,?,?)", (user_id, recorded_at, total_value))
+        # A partial total (some quotes failed) would draw a false crash in the history.
+        if all(asset["value"] is not None for asset in assets):
+            db.execute("INSERT OR REPLACE INTO portfolio_snapshots(user_id,recorded_at,value) VALUES(?,?,?)", (user_id, recorded_at, total_value))
         for asset in assets:
             if asset["value"] is not None:
                 db.execute("INSERT OR REPLACE INTO asset_snapshots(user_id,asset_key,recorded_at,value) VALUES(?,?,?,?)",
