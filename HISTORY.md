@@ -114,3 +114,15 @@ export stops on 18/09/2026); rebuilt deposits made after the 17:35 daily point a
 the total gain (value − deposits, % of deposits) next to the latent one, overall and per envelope (Latente,
 Performance, Réalisée, Totale). Virtual portfolios created before deposits were recorded count their initial capital
 as their deposit.
+
+## 1.6.0
+
+New "IA" tab: a monthly review of the portfolios written by a scheduled AI task (Claude, OpenAI…). Read-only access
+tokens are created with ticked portfolios (real and each virtual one) and data (valuation and positions, history and
+deposit-corrected performance, operations, deposits and cash, latent / realised / total gains, upcoming dividends,
+collected news), all ticked by default. The AI reads `GET /api/ai/portfolio` (only what the token allows) and publishes
+`POST /api/ai/reports`; tokens can be revoked and show their last use. The prompt (FR/EN) is generated for a day and time
+of the month with the chosen review aspects (13 proposed: summary, performance vs benchmarks, allocation, position by
+position, risk, operations, envelopes and tax, dividends, news and outlook, advice, forecasts, real vs virtual, action
+plan) and specifies the Markdown format precisely. Reviews are shown as safe Markdown (headings, lists, GFM tables,
+quotes, links; raw HTML shown as text). Reviews are in the profile backup, tokens are not.
