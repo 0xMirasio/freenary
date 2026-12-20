@@ -247,10 +247,13 @@ function openAccount(name) {
   if(!$('#groupDialog').open)$('#groupDialog').showModal();
 }
 
+// Autocomplete of envelopes and sectors: every value already typed in the real and virtual portfolios.
+let savedOptions={groups:[],sectors:[]};
+function loadSavedOptions(){return fetch('/api/suggestions').then(r=>r.ok?r.json():null).then(result=>{if(result){savedOptions=result;if(portfolio)fillOptions();}}).catch(()=>{});}
 function fillOptions() {
-  const fill=(id,values)=>{$(id).replaceChildren(...[...new Set(values.filter(Boolean))].sort((a,b)=>a.localeCompare(b)).map(value=>new Option(value)))};
-  fill('#groupOptions',[...portfolio.assets.filter(a=>!a.isCash).map(a=>a.group),'CTO Général']);
-  fill('#sectorOptions',[...portfolio.assets.filter(a=>!a.isCash).map(a=>a.sector),'Actions générales']);
+  const fill=(id,values)=>{const unique=new Map();for(const value of values.filter(Boolean)){const key=value.toLocaleLowerCase();if(!unique.has(key)||unique.get(key)>value)unique.set(key,value);}$(id).replaceChildren(...[...unique.values()].sort((a,b)=>a.localeCompare(b)).map(value=>new Option(value)))};
+  fill('#groupOptions',[...portfolio.assets.filter(a=>!a.isCash).map(a=>a.group),...savedOptions.groups,'CTO Général']);
+  fill('#sectorOptions',[...portfolio.assets.filter(a=>!a.isCash).map(a=>a.sector),...savedOptions.sectors,'Actions générales']);
 }
 
 function render() {
@@ -316,7 +319,7 @@ async function resetGraph() {
 window.addEventListener('freenary:csv-imported',event=>{const data=event.detail;event.preventDefault();portfolio=data.portfolio;render();showImportResult(data.issues,data.imported,data.file);toast(`${data.imported} lignes importées`)});
 window.addEventListener('freenary:csv-import-failed',event=>{const error=event.detail;event.preventDefault();if(error.details)showValidationErrors(error.details,error.file);toast(error.message)});
 
-async function boot(){try{const response=await fetch('/api/auth/me');if(!response.ok)return location.replace('/auth.html');currentUser=(await response.json()).user;$('#welcomeName').textContent=currentUser.name.split(/\s+/)[0];$('#accountButton').textContent=currentUser.name.split(/\s+/).map(part=>part[0]).join('').slice(0,2).toUpperCase();await load()}catch(error){toast(error.message)}}
+async function boot(){try{const response=await fetch('/api/auth/me');if(!response.ok)return location.replace('/auth.html');currentUser=(await response.json()).user;$('#welcomeName').textContent=currentUser.name.split(/\s+/)[0];$('#accountButton').textContent=currentUser.name.split(/\s+/).map(part=>part[0]).join('').slice(0,2).toUpperCase();await load();loadSavedOptions()}catch(error){toast(error.message)}}
 
 $('#resetGraphButton').addEventListener('click', resetGraph);
 $('#refreshButton').addEventListener('click',()=>load(true));

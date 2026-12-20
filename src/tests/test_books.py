@@ -143,6 +143,18 @@ class BookTests(unittest.TestCase):
         with server.db_connect() as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM paper_trades WHERE user_id IN (SELECT key FROM paper_books WHERE user_id=2)').fetchone()[0], 1)
 
+    def test_suggestions_gather_envelopes_and_sectors(self):
+        with server.db_connect() as db:
+            db.execute("INSERT INTO portfolios VALUES(2,'ISIN;groups_name;total_share;PRU;sector\nFR0000120271;CTO Degiro;3;50;Neoclouds\nLIQUIDITY_EURO;CTO Degiro;10;1;\n','pf.csv',1)")
+        self.call('/api/virtual/portfolios/create', {'name': 'A', 'initialCash': 1000})
+        other = self.call('/api/virtual/portfolios/create', {'name': 'B', 'initialCash': 1000})[1]['portfolio']
+        self.call('/api/virtual/trade', {'portfolio': other, 'identifier': 'NVDA', 'side': 'buy', 'shares': 1, 'price': 10, 'group': 'PEA Test', 'sector': 'Semi-conducteurs'})
+        status, data = self.call('/api/suggestions')
+        self.assertEqual(status, 200)
+        self.assertEqual(data['groups'], ['CTO Degiro', 'PEA Test'])
+        self.assertEqual(data['sectors'], ['Neoclouds', 'Semi-conducteurs'])
+        self.assertEqual(self.call('/api/suggestions', cookie='bob')[1], {'groups': [], 'sectors': []})
+
     def test_account_reset_erases_every_book(self):
         self.call('/api/virtual/portfolios/create', {'name': 'A', 'initialCash': 10})
         key = self.call('/api/virtual/portfolios/create', {'name': 'B', 'initialCash': 10})[1]['portfolio']

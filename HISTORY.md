@@ -30,9 +30,13 @@ Explanatory sub-texts removed (comparison base and explanation, "Somme des plus 
 help lines). Column "Prix actuel · devise de cotation" → "Prix actuel". Real and virtual journals show the logo (when
 saved) and the stock name, then identifier · envelope.
 
+## 1.4.2
+
+"Ajouter une opération" of a virtual portfolio uses the "Virtuel" envelope by default. Envelope and sector fields
+autocomplete from every value already typed (real CSV, real operations, all virtual portfolios), one entry per name
+whatever its case (e.g. "CTO De" → "CTO DEGIRO", "Neo" → "Neocloud").
+
 ## Planned
 
-- **1.4.2** — "Ajouter une opération" (virtual): default envelope "Virtuel". Autocomplete envelopes and sectors from
-  saved values (e.g. "CTO De" → "CTO Degiro", "Neo" → "Neoclouds").
 - **1.4.3** — Avoid re-syncing on every tab / page switch when nothing changed: cache data (server and browser) and
   refresh only when needed.

@@ -141,10 +141,13 @@ function openCashDialog(currency) {
   cashDialog.showModal();$('#cashForm').elements.amount.select();
 }
 
+// Autocomplete of envelopes and sectors: every value already typed in the real and virtual portfolios.
+let savedOptions={groups:[],sectors:[]};
+function loadSavedOptions() { return api('/api/suggestions').then(result=>{savedOptions=result;if(data?.account)fillOptions();}).catch(()=>{}); }
 function fillOptions() {
-  const fill=(id,values)=>{$(id).replaceChildren(...[...new Set(values.filter(Boolean))].sort((a,b)=>a.localeCompare(b)).map(value=>new Option(value)))};
-  fill('#groupOptions',[...data.positions.map(p=>p.group),'CTO Général']);
-  fill('#sectorOptions',[...data.positions.map(p=>p.sector),'Actions générales']);
+  const fill=(id,values)=>{const unique=new Map();for(const value of values.filter(Boolean)){const key=value.toLocaleLowerCase();if(!unique.has(key)||unique.get(key)>value)unique.set(key,value);}$(id).replaceChildren(...[...unique.values()].sort((a,b)=>a.localeCompare(b)).map(value=>new Option(value)))};
+  fill('#groupOptions',[...data.positions.map(p=>p.group),...savedOptions.groups,'Virtuel']);
+  fill('#sectorOptions',[...data.positions.map(p=>p.sector),...savedOptions.sectors,'Actions générales']);
 }
 
 /* ---------- several virtual portfolios: header switcher and the Gestion view ---------- */
@@ -492,7 +495,7 @@ if($('#createForm')) {
   });
   $('#tradeForm').addEventListener('submit',event=>{event.preventDefault();const form=event.currentTarget;action($('#tradeSubmit'),async()=>{
     await api('/api/virtual/trade',{identifier:form.elements.identifier.value,group:form.elements.group.value,sector:form.elements.sector.value,side:form.elements.side.value,shares:form.elements.shares.value,price:form.elements.price.value,currency:form.elements.currency.value,fxRate:form.elements.fxRate.value,name:quoteName});
-    await load(); form.elements.shares.value=''; updateTradePreview(); message('Opération simulée enregistrée.');
+    await load(); loadSavedOptions(); form.elements.shares.value=''; updateTradePreview(); message('Opération simulée enregistrée.');
   });});
   $('#quoteButton').addEventListener('click',event=>action(event.currentTarget,()=>lookupTrackerQuote(true)));
   $('#tradeForm').elements.identifier.addEventListener('input',()=>{
@@ -532,6 +535,7 @@ async function boot() {
     const {user}=await api('/api/auth/me');
     $('#accountButton').textContent=user.name.split(/\s+/).map(s=>s[0]).join('').slice(0,2).toUpperCase();
     await load();
+    if(document.body.dataset.page==='virtual') loadSavedOptions();
   } catch(error) { message(error.message,true); }
 }
 boot();

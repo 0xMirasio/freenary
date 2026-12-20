@@ -1117,6 +1117,35 @@ def prepare_paper_import(text):
     return list(positions.values()),cash,[]
 
 
+def suggestions(user_id):
+    """Envelopes and sectors already typed by the user (real CSV, real operations, every virtual portfolio)."""
+    groups, sectors = set(), set()
+    source = source_for(user_id)
+    if source is not None:
+        try:
+            for row in parse_csv_text(source.read_text(encoding="utf-8-sig"))[0]:
+                if row["identifier"] in CASH_CURRENCIES:
+                    continue
+                groups.add(row["group"]); sectors.add(row["sector"])
+        except (OSError, ValueError):
+            pass
+    keys = [book["key"] for book in paper_service.books(user_id)]
+    with db_connect() as db:
+        groups.update(r[0] for r in db.execute("SELECT DISTINCT group_name FROM real_trades WHERE user_id=?", (user_id,)))
+        for key in keys:
+            groups.update(r[0] for r in db.execute("SELECT DISTINCT group_name FROM paper_positions WHERE user_id=? UNION SELECT DISTINCT group_name FROM paper_trades WHERE user_id=?", (key, key)))
+            sectors.update(r[0] for r in db.execute("SELECT DISTINCT sector FROM paper_positions WHERE user_id=?", (key,)))
+    def clean(values):
+        # One entry per name whatever its case, keeping the capitalised spelling ("Datacenter" over "datacenter").
+        unique = {}
+        for value in values:
+            value = value.strip() if isinstance(value, str) else ""
+            if value and value != "Liquidités" and (value.casefold() not in unique or unique[value.casefold()] > value):
+                unique[value.casefold()] = value
+        return sorted(unique.values(), key=str.casefold)
+    return {"groups": clean(groups), "sectors": clean(sectors)}
+
+
 def comparison(user_id, requested, force=False):
     """Real portfolio against one or several virtual books; the first book by default."""
     books = paper_service.books(user_id)
@@ -1336,6 +1365,11 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {"error": str(error)})
             except Exception as error:
                 return self.send_json(500, {"error": str(error)})
+        if parsed.path == "/api/suggestions":
+            user = self.require_user()
+            if not user:
+                return
+            return self.send_json(200, suggestions(user["id"]))
         if parsed.path == "/api/auth/me":
             user = self.current_user()
             return self.send_json(200 if user else 401, {"user": account_service.profile(user["id"])} if user else {"error": "authentication_required"})
