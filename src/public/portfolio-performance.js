@@ -23,7 +23,7 @@ const HOUR = 3_600_000;
 /* Round time ticks for a time axis: hours on short spans, days, then months. */
 export function timeTicks(start, end, maxTicks = 6) {
   const span = end - start;
-  if (!(span > 0)) return [];
+  if (!(span > 0)) return { ticks: [], format: 'day' }; // a single observation: no axis to draw
   const steps = [HOUR, 2 * HOUR, 3 * HOUR, 4 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 7 * DAY, 14 * DAY];
   const step = steps.find(value => span / value <= maxTicks);
   const ticks = [];

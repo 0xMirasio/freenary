@@ -43,3 +43,10 @@ line endings, the text comparison never matched, the file was rewritten on every
 invalidated the cache. It is now compared as bytes (/api/portfolio: 1.2–2.4 s → 6 ms). An expired cache is served at
 once and refreshed in the background (stale while revalidate), virtual portfolios read stored prices and fetch due
 quotes in the background, and the sync indicator only appears when a request takes more than 400 ms.
+
+## 1.4.4
+
+Fix: a brand-new virtual portfolio (a single value point) crashed the Dashboard charts ("ticks is undefined"), which
+stopped the page before its investments table (and the cash line) was drawn. HTML pages are sent with
+`Cache-Control: no-cache` so a deploy is picked up without a hard refresh. "Performance par période": every bar shows
+its % in small, above a rise and below a fall, in the bar's colour (also with several portfolios).

@@ -1,5 +1,5 @@
-import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v140';
-import { mountPerformanceCharts } from '/perf-charts.js?v=20261220-v140';
+import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v144';
+import { mountPerformanceCharts } from '/perf-charts.js?v=20261220-v144';
 import { createPositionTable } from '/positions.js?v=20261203-v120';
 import { nativePriceOnlyMarkup } from '/quotes.js?v=20261202-shared-performance';
 import { renderPerformanceSummary } from '/stats.js?v=20261220-v141';

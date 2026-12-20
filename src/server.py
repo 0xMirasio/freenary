@@ -1240,6 +1240,13 @@ class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(PUBLIC), **kwargs)
 
+    def end_headers(self):
+        # Pages must be revalidated after a deploy: they name the scripts (versioned) they load.
+        path = urlparse(self.path).path
+        if self.command in ("GET", "HEAD") and (path.endswith(".html") or path == "/"):
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
     def log_message(self, fmt, *args):
         print(f"[{datetime.now(timezone.utc).isoformat(timespec='seconds')}] {fmt % args}")
 

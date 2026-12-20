@@ -17,5 +17,5 @@ assert.ok(!/^\d{2}:\d{2}$/.test(tickLabel(new Date(2026, 11, 20).getTime(), 'day
 // Longer views use days, then months.
 assert.equal(timeTicks(start, start + 7 * day, 7).format, 'day');
 assert.equal(timeTicks(start, start + 365 * day, 7).format, 'month');
-assert.deepEqual(timeTicks(start, start), []);
+assert.deepEqual(timeTicks(start, start), { ticks: [], format: 'day' }); // a brand-new portfolio has one point
 console.log('PASS: time axis ticks: round hours on 1D, days on 7D, months on long views');

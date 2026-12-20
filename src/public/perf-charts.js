@@ -2,7 +2,7 @@
    - a line of the performance (%) since the start of the chosen period, with its highest and lowest points;
    - bars of the performance per day (31 days), month (12 months) or year (up to 20 years).
    Inputs are value histories [{time, value}]; several lines can be drawn for the comparison. */
-import { timeTicks, tickLabel } from '/portfolio-performance.js?v=20261220-v140';
+import { timeTicks, tickLabel } from '/portfolio-performance.js?v=20261220-v144';
 
 const cv = name => (window.cssVar ? window.cssVar(name) : '') || '#888';
 const DAY = 86_400_000;
@@ -164,7 +164,6 @@ export function drawBars(svg, tooltip, groups, mode) {
   const top = Math.max(0, ...values), bottom = Math.min(0, ...values);
   const span = Math.max(top - bottom, .1);
   const pad = { t: 24, r: 10, b: 30, l: 10 };
-  const label = groups.length === 1 && slots.length <= 31;
   const y = value => pad.t + 14 + (top - value) / span * (h - pad.t - pad.b - 28);
   const slot = (w - pad.l - pad.r) / slots.length;
   const width = Math.max(2, Math.min(46, slot * .72 / groups.length));
@@ -180,10 +179,11 @@ export function drawBars(svg, tooltip, groups, mode) {
       const y0 = y(0), y1 = y(bar.value);
       const height = Math.max(1, Math.abs(y1 - y0));
       html += `<rect class="perf-bar" data-slot="${index}" x="${left + 1}" y="${Math.min(y0, y1)}" width="${Math.max(1, width - 2)}" height="${height}" rx="2" fill="${color}" opacity=".9"/>`;
-      if (label && width >= 16) {
-        const text = `${bar.value >= 0 ? '+' : ''}${decimal.format(Math.abs(bar.value) >= 10 ? Math.round(bar.value) : bar.value)}%`;
-        html += `<text x="${left + width / 2}" y="${bar.value >= 0 ? y1 - 5 : y1 + 12}" text-anchor="middle" fill="${color}" font-size="${width < 24 ? 8 : 10}" font-weight="700">${escape(text)}</text>`;
-      }
+      // The % of every bar, small, above a rise and below a fall, in the bar's colour.
+      const rounded = Math.abs(bar.value) >= 10 ? Math.round(bar.value) : Math.round(bar.value * 10) / 10;
+      const text = rounded === 0 ? '0%' : `${rounded > 0 ? '+' : ''}${decimal.format(rounded)}%`;
+      const size = Math.max(7, Math.min(10, width / 2.6));
+      html += `<text x="${left + width / 2}" y="${bar.value >= 0 ? y1 - 4 : y1 + size + 3}" text-anchor="middle" fill="${color}" font-size="${size.toFixed(1)}" font-weight="700">${escape(text)}</text>`;
     });
     if (index % every === 0 || index === slots.length - 1) html += `<text x="${center}" y="${h - 8}" text-anchor="middle" fill="${cv('--muted')}" font-size="10">${escape(bucket.label(time))}</text>`;
   });
