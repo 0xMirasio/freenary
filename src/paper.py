@@ -1,4 +1,5 @@
 """Persistent paper portfolios. All money and execution prices are in EUR."""
+import contextlib
 import math
 import json
 import re
@@ -384,8 +385,10 @@ class PaperService:
                        (initial_cash,initial_cash,int(time.time()*1000),user_id))
             self.snapshot(db,user_id)
 
-    def portfolio(self, user_id, refresh=False):
-        with self.lock(user_id):
+    def portfolio(self, user_id, refresh=False, fetch=True):
+        """fetch=False answers from stored prices only and reports in quotesDue whether quotes are due."""
+        # Without network there is nothing to serialise: do not wait for a refresh holding the lock.
+        with (self.lock(user_id) if fetch else contextlib.nullcontext()):
             with self.connect() as db:
                 account = db.execute('SELECT * FROM paper_accounts WHERE user_id=?', (user_id,)).fetchone()
                 if not account:
@@ -402,6 +405,9 @@ class PaperService:
                     basis_trades.setdefault((trade['identifier'],trade['group_name']),[]).append(trade)
             now = int(time.time()*1000)
             due = [p for p in positions if refresh or now-p['quoted_at'] > 30*60*1000 or p['identifier'] not in saved_quotes or p['identifier'] not in market_cache]
+            quotes_due = bool(due)
+            if not fetch:
+                due = []
             def one(position):
                 try:
                     return position['identifier'],self.quote(position['identifier'])
@@ -452,7 +458,7 @@ class PaperService:
                 series = [{'time':r['recorded_at'],'value':r['value']} for r in db.execute('SELECT * FROM paper_snapshots WHERE user_id=? ORDER BY recorded_at',(user_id,))]
                 trades = [dict(r) for r in db.execute('SELECT * FROM paper_trades WHERE user_id=? ORDER BY id DESC',(user_id,))]
             account = dict(account)
-            if self.usd_rate and (account['cash_usd'] or refresh):
+            if self.usd_rate and fetch and (account['cash_usd'] or refresh):
                 try:
                     rate = float(self.usd_rate())
                     if math.isfinite(rate) and rate > 0:
@@ -465,7 +471,7 @@ class PaperService:
             return {'account':account,'positions':positions,'trades':trades,'series':series,
                     'value':value,'gain':value-account['initial_cash'],
                     'gainPercent':(value/account['initial_cash']-1)*100 if account['initial_cash'] else None,
-                    'sourceName':imported['filename'] if imported else None,'updatedAt':now}
+                    'sourceName':imported['filename'] if imported else None,'updatedAt':now,'quotesDue':quotes_due and not fetch}
 
 
 def compare_many(named, common=True):

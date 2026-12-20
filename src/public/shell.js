@@ -16,7 +16,7 @@ const ICONS = {
   globe: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.7 3.9 5.7 3.9 9s-1.3 6.3-3.9 9c-2.6-2.7-3.9-5.7-3.9-9S9.400 5.700 12 3z"/></svg>'
 };
 
-const VERSION = '1.4.2';
+const VERSION = '1.4.3';
 const $ = (selector, root = document) => root.querySelector(selector);
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -243,8 +243,9 @@ function renderAccount() {
 
 /* ---------- sync indicator: a small arrow that spins while the server refreshes data ---------- */
 const SYNC_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v4.6h-4.6"/></svg>';
-let syncCount = 0, syncNode = null, syncShownAt = 0, syncTimer = 0;
-const SYNC_MIN_MS = 1200; // keep the arrow visible long enough to be noticed even when the server answers instantly
+let syncCount = 0, syncNode = null, syncShownAt = 0, syncTimer = 0, syncDelay = 0;
+const SYNC_MIN_MS = 800;   // once shown, keep the arrow long enough to be noticed
+const SYNC_DELAY_MS = 400; // cached answers come back in a few ms: no indicator for them
 let syncLoader = null;
 function syncPaint(active) {
   if (syncLoader) { syncLoader.hidden = !active; syncLoader.parentElement.classList.toggle('is-loading', active); }
@@ -253,14 +254,14 @@ function syncPaint(active) {
 window.freenarySync = {
   start() {
     syncCount++; clearTimeout(syncTimer);
-    if (syncCount === 1) syncShownAt = Date.now();
-    syncPaint(true);
+    if (syncCount === 1 && !syncShownAt) syncDelay = setTimeout(() => { if (syncCount) { syncShownAt = Date.now(); syncPaint(true); } }, SYNC_DELAY_MS);
   },
   end() {
     syncCount = Math.max(0, syncCount - 1);
     if (syncCount) return;
-    clearTimeout(syncTimer);
-    syncTimer = setTimeout(() => { if (!syncCount) syncPaint(false); }, Math.max(0, SYNC_MIN_MS - (Date.now() - syncShownAt)));
+    clearTimeout(syncDelay); clearTimeout(syncTimer);
+    if (!syncShownAt) return;
+    syncTimer = setTimeout(() => { if (!syncCount) { syncPaint(false); syncShownAt = 0; } }, Math.max(0, SYNC_MIN_MS - (Date.now() - syncShownAt)));
   },
   async track(promise) { this.start(); try { return await promise; } finally { this.end(); } }
 };
@@ -281,8 +282,8 @@ function mount() {
   if (main) {
     syncLoader = el('div', { class: 'main-loader', role: 'status', 'aria-live': 'polite', hidden: '', html: SYNC_ICON }, el('span', {}, 'Synchronisation des données…'));
     main.prepend(syncLoader);
-    syncLoader.hidden = syncCount === 0;
-    syncLoader.parentElement.classList.toggle('is-loading', syncCount > 0);
+    syncLoader.hidden = !syncShownAt;
+    syncLoader.parentElement.classList.toggle('is-loading', !!syncShownAt);
   }
   avatar = $('.avatar', actions);
   if (avatar) {

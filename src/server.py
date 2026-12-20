@@ -512,7 +512,9 @@ def source_for(user_id):
         saved = db.execute("SELECT csv_text FROM portfolios WHERE user_id=?", (user_id,)).fetchone()
     if saved:
         text = saved["csv_text"]
-        if not imported.exists() or imported.read_text(encoding="utf-8") != text:
+        # Compare bytes: read_text() would turn CRLF into LF, never match, rewrite the file on every call
+        # and so invalidate the portfolio cache (keyed by the file's mtime) each time.
+        if not imported.exists() or imported.read_bytes() != text.encode("utf-8"):
             temporary = imported.with_suffix(".tmp")
             temporary.write_text(text, encoding="utf-8", newline="")
             temporary.replace(imported)
@@ -796,7 +798,57 @@ def reset_graph(user_id):
             CACHE.pop(str(source), None)
 
 
+REFRESHING = set()
+
+
+def refresh_in_background(key, task):
+    """Run task once in a background thread; a refresh already running for key is not started again."""
+    with CACHE_LOCK:
+        if key in REFRESHING:
+            return
+        REFRESHING.add(key)
+
+    def run():
+        try:
+            task()
+        except Exception:
+            pass
+        finally:
+            with CACHE_LOCK:
+                REFRESHING.discard(key)
+    threading.Thread(target=run, name=f"refresh-{key}", daemon=True).start()
+
+
+def virtual_portfolio(key, force=False):
+    """A virtual portfolio without waiting for quotes: due quotes are fetched in the background."""
+    if force:
+        return paper_service.portfolio(key, True)
+    data = paper_service.portfolio(key, False, fetch=False)
+    if data.get("quotesDue"):
+        refresh_in_background(("virtual", key), lambda: paper_service.portfolio(key, False))
+    return data
+
+
+def cached_portfolio(user_id):
+    """The cached real portfolio, read without waiting for a refresh in progress (None when not cached)."""
+    source = source_for(user_id)
+    if source is None:
+        return None
+    with CACHE_LOCK:
+        cached = CACHE.get(str(source))
+    if not cached or cached["mtime"] != source.stat().st_mtime_ns:
+        return None
+    if time.time() - cached["at"] >= CACHE_SECONDS:
+        # Stale while revalidate: answer at once, refresh the quotes in the background.
+        refresh_in_background(("real", user_id), lambda: build_portfolio(user_id, True))
+    return cached["value"]
+
+
 def build_portfolio(user_id, force=False):
+    if not force:
+        cached = cached_portfolio(user_id)
+        if cached is not None:
+            return cached
     with portfolio_lock(user_id):
         return _build_portfolio(user_id, force)
 
@@ -811,7 +863,10 @@ def _build_portfolio(user_id, force=False):
     cache_key, mtime = str(source), source.stat().st_mtime_ns
     with CACHE_LOCK:
         cached = CACHE.get(cache_key)
-        if not force and cached and cached["mtime"] == mtime and time.time() - cached["at"] < CACHE_SECONDS:
+        if not force and cached and cached["mtime"] == mtime:
+            if time.time() - cached["at"] >= CACHE_SECONDS:
+                # Stale while revalidate: answer at once, refresh the quotes in the background.
+                refresh_in_background(("real", user_id), lambda: build_portfolio(user_id, True))
             return cached["value"]
     rows = [row for row in read_rows(source) if row["identifier"] in CASH_CURRENCIES or float(row["shares"].replace(",", ".")) != 0]
     with ThreadPoolExecutor(max_workers=min(10, max(1, len(rows)))) as pool:
@@ -1164,7 +1219,7 @@ def comparison(user_id, requested, force=False):
         raise ValueError("Comparez au plus 8 portefeuilles virtuels.")
     real = build_portfolio(user_id, force)
     names = {book["key"]: book["name"] for book in books}
-    virtuals = [{**paper_service.portfolio(key, force), "key": key, "name": names.get(key, "Virtuel")} for key in keys]
+    virtuals = [{**virtual_portfolio(key, force), "key": key, "name": names.get(key, "Virtuel")} for key in keys]
     lines = {"real": real["series"], **{f"v{v['key']}": v["series"] for v in virtuals if v.get("account")}}
     series = compare_many(lines, common=False) if len(lines) > 1 else []
     return {"real": real, "virtuals": virtuals, "portfolios": books, "selected": keys, "series": series}
@@ -1358,7 +1413,7 @@ class Handler(SimpleHTTPRequestHandler):
                         key = paper_service.resolve(user["id"], query.get("portfolio", [""])[0])
                     except ValueError:  # a deleted or foreign portfolio: show the default one
                         key = paper_service.resolve(user["id"])
-                    virtual = enrich_virtual(paper_service.portfolio(key, force), user["id"])
+                    virtual = enrich_virtual(virtual_portfolio(key, force), user["id"])
                     return self.send_json(200, {**virtual, "portfolio": key, "portfolios": books})
                 return self.send_json(200, comparison(user["id"], query.get("portfolios", [""])[0], force))
             except ValueError as error:

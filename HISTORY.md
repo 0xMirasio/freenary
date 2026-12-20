@@ -36,7 +36,10 @@ saved) and the stock name, then identifier · envelope.
 autocomplete from every value already typed (real CSV, real operations, all virtual portfolios), one entry per name
 whatever its case (e.g. "CTO De" → "CTO DEGIRO", "Neo" → "Neocloud").
 
-## Planned
+## 1.4.3
 
-- **1.4.3** — Avoid re-syncing on every tab / page switch when nothing changed: cache data (server and browser) and
-  refresh only when needed.
+Page switches no longer re-sync for nothing. The real portfolio cache (30 min) never served: the stored CSV has CRLF
+line endings, the text comparison never matched, the file was rewritten on every request and its new mtime
+invalidated the cache. It is now compared as bytes (/api/portfolio: 1.2–2.4 s → 6 ms). An expired cache is served at
+once and refreshed in the background (stale while revalidate), virtual portfolios read stored prices and fetch due
+quotes in the background, and the sync indicator only appears when a request takes more than 400 ms.
