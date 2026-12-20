@@ -45,7 +45,23 @@ CREATE TABLE IF NOT EXISTS paper_asset_snapshots (
 CREATE TABLE IF NOT EXISTS paper_market_history (
  user_id INTEGER NOT NULL REFERENCES users(id), identifier TEXT NOT NULL,
  history_json TEXT NOT NULL, PRIMARY KEY(user_id,identifier));
+CREATE TABLE IF NOT EXISTS paper_books (
+ key INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+ name TEXT NOT NULL, created_at INTEGER NOT NULL);
 """
+# Every paper_* table stores a book key in its user_id column. A user's first book keeps the
+# user's own id as key (existing data stays in place); further books use negative keys, which
+# can never collide with a user id.
+DEFAULT_BOOK_NAME = 'Virtuel 1'
+
+
+def book_name(value):
+    name = re.sub(r'\s+', ' ', str(value or '')).strip()
+    if not name:
+        raise ValueError('Indiquez un nom de portefeuille.')
+    if len(name) > 60:
+        raise ValueError('Nom de portefeuille : 60 caractères maximum.')
+    return name
 
 
 def positive_number(value, label, maximum=1e12, allow_zero=False):
@@ -80,6 +96,8 @@ def migrate_paper(db):
         if name not in columns:
             db.execute(f'ALTER TABLE paper_trades ADD COLUMN {name} {definition}')
     db.execute('UPDATE paper_trades SET original_price=price WHERE original_price IS NULL')
+    db.execute('INSERT OR IGNORE INTO paper_books(key,user_id,name,created_at) SELECT user_id,user_id,?,created_at FROM paper_accounts WHERE user_id>0',
+               (DEFAULT_BOOK_NAME,))
 
 
 def sector_value(value):
@@ -151,8 +169,82 @@ class PaperService:
             db.execute('BEGIN IMMEDIATE')
             if db.execute('SELECT 1 FROM paper_accounts WHERE user_id=?', (user_id,)).fetchone():
                 raise ValueError('Votre portefeuille virtuel existe déjà.')
-            db.execute('INSERT INTO paper_accounts(user_id,initial_cash,cash,created_at) VALUES(?,?,?,?)', (user_id,initial_cash,initial_cash,int(time.time()*1000)))
+            now = int(time.time()*1000)
+            db.execute('INSERT INTO paper_accounts(user_id,initial_cash,cash,created_at) VALUES(?,?,?,?)', (user_id,initial_cash,initial_cash,now))
+            if user_id > 0:
+                db.execute('INSERT OR IGNORE INTO paper_books(key,user_id,name,created_at) VALUES(?,?,?,?)', (user_id,user_id,DEFAULT_BOOK_NAME,now))
             self.snapshot(db,user_id)
+
+    # ---------- several virtual portfolios per user ----------
+    def books(self, user_id):
+        """The user's virtual portfolios, oldest first, valued at their last known prices (no network)."""
+        with self.connect() as db:
+            db.execute('INSERT OR IGNORE INTO paper_books(key,user_id,name,created_at) SELECT user_id,user_id,?,created_at FROM paper_accounts WHERE user_id=?',
+                       (DEFAULT_BOOK_NAME,user_id))
+            rows = db.execute('''SELECT b.key,b.name,b.created_at,a.initial_cash,a.cash,a.cash_usd,a.usd_rate,
+                    (SELECT COALESCE(SUM(shares*price),0) FROM paper_positions p WHERE p.user_id=b.key) AS invested,
+                    (SELECT COUNT(*) FROM paper_positions p WHERE p.user_id=b.key) AS lines,
+                    (SELECT COUNT(*) FROM paper_trades t WHERE t.user_id=b.key) AS operations
+                    FROM paper_books b LEFT JOIN paper_accounts a ON a.user_id=b.key
+                    WHERE b.user_id=? ORDER BY b.created_at,b.key''', (user_id,)).fetchall()
+        result = []
+        for r in rows:
+            cash = (r['cash'] or 0) + (r['cash_usd'] or 0)*(r['usd_rate'] or 0)
+            value = cash + r['invested']
+            initial = r['initial_cash'] or 0
+            result.append({'key':r['key'],'name':r['name'],'createdAt':r['created_at'],'initialCash':initial,
+                           'cash':cash,'invested':r['invested'],'value':value,'gain':value-initial,
+                           'gainPercent':(value/initial-1)*100 if initial else None,
+                           'lines':r['lines'],'operations':r['operations']})
+        return result
+
+    def resolve(self, user_id, requested=None):
+        """Book key to use for this user: the requested one if it belongs to them, else their first."""
+        books = self.books(user_id)
+        if requested in (None, ''):
+            return books[0]['key'] if books else user_id
+        try:
+            key = int(requested)
+        except (TypeError, ValueError):
+            raise ValueError('Portefeuille virtuel introuvable.')
+        if not any(book['key'] == key for book in books):
+            raise ValueError('Portefeuille virtuel introuvable.')
+        return key
+
+    @staticmethod
+    def _unique_name(db, user_id, name, key=None):
+        if db.execute('SELECT 1 FROM paper_books WHERE user_id=? AND lower(name)=lower(?) AND key IS NOT ?', (user_id,name,key)).fetchone():
+            raise ValueError(f'Un portefeuille virtuel s’appelle déjà « {name} ».')
+
+    def create_book(self, user_id, name, initial_cash):
+        name = book_name(name)
+        initial_cash = positive_number(initial_cash, 'Capital initial')
+        with self.lock(user_id), self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self._unique_name(db, user_id, name)
+            own_free = not db.execute('SELECT 1 FROM paper_books WHERE key=?', (user_id,)).fetchone() and \
+                not db.execute('SELECT 1 FROM paper_accounts WHERE user_id=?', (user_id,)).fetchone()
+            key = user_id if own_free else min(db.execute('SELECT MIN(key) FROM paper_books').fetchone()[0] or 0, 0) - 1
+            now = int(time.time()*1000)
+            db.execute('INSERT INTO paper_books(key,user_id,name,created_at) VALUES(?,?,?,?)', (key,user_id,name,now))
+            db.execute('INSERT INTO paper_accounts(user_id,initial_cash,cash,created_at) VALUES(?,?,?,?)', (key,initial_cash,initial_cash,now))
+            self.snapshot(db,key)
+        return key
+
+    def rename_book(self, user_id, key, name):
+        key, name = self.resolve(user_id, key), book_name(name)
+        with self.lock(user_id), self.connect() as db:
+            self._unique_name(db, user_id, name, key)
+            db.execute('UPDATE paper_books SET name=? WHERE key=? AND user_id=?', (name,key,user_id))
+
+    def delete_book(self, user_id, key):
+        key = self.resolve(user_id, key)
+        with self.lock(key), self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'paper\\_%' ESCAPE '\\' AND name<>'paper_books'")]
+            for table in tables:
+                db.execute(f'DELETE FROM "{table}" WHERE user_id=?', (key,))
+            db.execute('DELETE FROM paper_books WHERE key=? AND user_id=?', (key,user_id))
 
     def trade(self, user_id, data):
         identifier = identifier_value(data.get('identifier'))
@@ -376,23 +468,35 @@ class PaperService:
                     'sourceName':imported['filename'] if imported else None,'updatedAt':now}
 
 
-def compare_series(real, virtual):
-    """Normalize at the start of the shared history; carry observations forward."""
-    if not real or not virtual:
+def compare_many(named, common=True):
+    """Percent change of each series; observations are carried forward.
+
+    named maps a line name to its [{'time','value'}] history; each point holds one percentage per name.
+    common=True starts every line at the start of their shared history. Otherwise the timeline starts
+    with the oldest line and each line is None until its own first observation, which is its base:
+    a recently created portfolio does not cut the history of the others."""
+    named = {name: series for name, series in named.items() if series} if not common else named
+    if not named or any(not series for series in named.values()):
         return []
-    start = max(real[0]['time'],virtual[0]['time'])
-    first_real = next(p['value'] for p in reversed(real) if p['time'] <= start)
-    first_virtual = next(p['value'] for p in reversed(virtual) if p['time'] <= start)
-    if first_real <= 0 or first_virtual <= 0:
+    start = max(series[0]['time'] for series in named.values()) if common else min(series[0]['time'] for series in named.values())
+    firsts = {name: next((p['value'] for p in reversed(series) if p['time'] <= max(start, series[0]['time']))) for name, series in named.items()}
+    if any(value <= 0 for value in firsts.values()):
         return []
-    timeline = sorted({start} | {p['time'] for p in real+virtual if p['time'] >= start})
-    ri = vi = 0
+    timeline = sorted({start} | {p['time'] for series in named.values() for p in series if p['time'] >= start})
+    cursor = dict.fromkeys(named, 0)
     result = []
     for timestamp in timeline:
-        while ri+1 < len(real) and real[ri+1]['time'] <= timestamp:
-            ri += 1
-        while vi+1 < len(virtual) and virtual[vi+1]['time'] <= timestamp:
-            vi += 1
-        result.append({'time':timestamp,'real':(real[ri]['value']/first_real-1)*100,
-                       'virtual':(virtual[vi]['value']/first_virtual-1)*100})
+        point = {'time':timestamp}
+        for name, series in named.items():
+            if series[0]['time'] > timestamp:
+                point[name] = None
+                continue
+            while cursor[name]+1 < len(series) and series[cursor[name]+1]['time'] <= timestamp:
+                cursor[name] += 1
+            point[name] = (series[cursor[name]]['value']/firsts[name]-1)*100
+        result.append(point)
     return result
+
+
+def compare_series(real, virtual):
+    return compare_many({'real':real,'virtual':virtual})

@@ -5,7 +5,7 @@ import { formatNativePrice } from '/quotes.js?v=20261202-shared-performance';
 import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=20261202-operation-history-v1';
 import { aggregate, compactEuro, mountAllocation } from '/allocation.js?v=20261203-v120';
 import { mountTabs } from '/tabs.js?v=20261203-v120';
-import { comparisonPeriods, comparisonSeriesForPeriod } from '/comparison.js?v=20261202-operation-history-v1';
+import { comparisonPeriods, comparisonSeriesForPeriod } from '/comparison.js?v=20261220-v136';
 
 const $ = selector => document.querySelector(selector);
 const money = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { style:'currency', currency:'EUR', maximumFractionDigits:2 });
@@ -28,6 +28,11 @@ let quoteSequence = 0;
 let quoteController;
 let tradeEditVersion = 0;
 let historyPage = 1;
+const storage = { get(key){try{return localStorage.getItem('freenary.'+key)}catch{return null}}, set(key,value){try{localStorage.setItem('freenary.'+key,value)}catch{/* storage unavailable */}} };
+let book = new URLSearchParams(location.search).get('pf') || storage.get('book') || '';
+let books = [];
+let comparedBooks = (storage.get('compare') || '').split(',').filter(Boolean);
+const VIRTUAL_COLORS = ['#e89d4c','#3fb68b','#c45ab3','#d4b23a','#4bb3c9','#e0605e','#8a7cf0','#7f8c5a'];
 
 function message(text, error=false) {
   const el = $('#pageMessage');
@@ -35,6 +40,8 @@ function message(text, error=false) {
 }
 
 async function api(path, body, options = {}) {
+  // Every virtual operation targets the portfolio shown on the page.
+  if (body && typeof body === 'object' && !('portfolio' in body) && document.body.dataset.page === 'virtual') body = { ...body, portfolio: book };
   const response = await fetch(path, {...(body === undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),...options});
   if(response.status===401) { location.replace('/auth.html'); throw new Error('Connexion requise'); }
   const result=await response.json();
@@ -61,7 +68,8 @@ function drawChart(svg, series, lines) {
     svg.innerHTML = `<text x="${w/2}" y="${h/2}" text-anchor="middle" fill="${cv('--muted')}" font-size="${w < 450 ? 11 : 14}">Aucun historique disponible pour le moment</text>`;
     return;
   }
-  const values=series.flatMap(p=>lines.map(line=>p[line.key]));
+  const values=series.flatMap(p=>lines.map(line=>p[line.key])).filter(Number.isFinite);
+  if(!values.length) values.push(0);
   const min=Math.min(...values),max=Math.max(...values),spread=Math.max(max-min,lines.length>1?1:Math.abs(max)*.02,1);
   const lo=min-spread*.12,hi=max+spread*.12;
   const first=series[0].time,last=series[series.length-1].time;
@@ -69,8 +77,9 @@ function drawChart(svg, series, lines) {
   const y=v=>pad.t+(hi-v)/(hi-lo)*(h-pad.t-pad.b);
   let html=Array.from({length:4},(_,i)=>{const value=hi-i*(hi-lo)/3,yy=y(value);return `<line x1="${pad.l}" x2="${w-pad.r}" y1="${yy}" y2="${yy}" stroke="${cv('--line')}" stroke-dasharray="4 5"/><text x="${pad.l-10}" y="${yy+4}" text-anchor="end" fill="${cv('--muted')}" font-size="11">${lines.length>1?number.format(value)+' %':number.format(value)+' €'}</text>`}).join('');
   for(const line of lines) {
-    html+=`<polyline points="${series.map(p=>`${x(p.time)},${y(p[line.key])}`).join(' ')}" stroke="${line.color}" stroke-width="3" fill="none" stroke-linecap="round"/>`;
-    if(series.length===1) html+=`<circle cx="${x(first)}" cy="${y(series[0][line.key])}" r="5" fill="${line.color}"/>`;
+    const drawn=series.filter(p=>Number.isFinite(p[line.key]));
+    if(drawn.length>1) html+=`<polyline points="${drawn.map(p=>`${x(p.time)},${y(p[line.key])}`).join(' ')}" stroke="${line.color}" stroke-width="3" fill="none" stroke-linecap="round"/>`;
+    else if(drawn.length===1) html+=`<circle cx="${x(drawn[0].time)}" cy="${y(drawn[0][line.key])}" r="5" fill="${line.color}"/>`;
   }
   html+=`<text x="${pad.l}" y="${h-8}" fill="${cv('--muted')}" font-size="11">${escape(date(first))}</text>`;
   if(first!==last) html+=`<text x="${w-pad.r}" y="${h-8}" text-anchor="end" fill="${cv('--muted')}" font-size="11">${escape(date(last))}</text>`;
@@ -128,6 +137,48 @@ function fillOptions() {
   const fill=(id,values)=>{$(id).replaceChildren(...[...new Set(values.filter(Boolean))].sort((a,b)=>a.localeCompare(b)).map(value=>new Option(value)))};
   fill('#groupOptions',[...data.positions.map(p=>p.group),'CTO Général']);
   fill('#sectorOptions',[...data.positions.map(p=>p.sector),'Actions générales']);
+}
+
+/* ---------- several virtual portfolios: header switcher and the Gestion view ---------- */
+const currentBook = () => books.find(item => String(item.key) === book);
+function nextBookName() {
+  const names = new Set(books.map(item => item.name.toLowerCase()));
+  let index = books.length + 1;
+  while (names.has(`virtuel ${index}`)) index++;
+  return `Virtuel ${index}`;
+}
+
+function switchBook(key) {
+  if (busy || String(key) === book) return;
+  book = String(key); storage.set('book', book); historyPage = 1;
+  const url = new URL(location.href); url.searchParams.set('pf', book); history.replaceState(null, '', url);
+  action($('#bookSwitcher'), async () => { await load(); message(`Portefeuille « ${currentBook()?.name || ''} » affiché.`); });
+}
+
+function renderBooks() {
+  const switcher = $('#bookSwitcher');
+  if (!switcher) return;
+  const active = currentBook();
+  switcher.replaceChildren(...books.map(item => new Option(item.name, item.key, false, String(item.key) === book)),
+    new Option('＋ Nouveau portefeuille…', '__new'), new Option('⚙ Gérer les portefeuilles…', '__manage'));
+  switcher.hidden = !books.length;
+  $('#virtualTitle').textContent = active ? active.name : 'Mon portefeuille virtuel';
+  $('#bookCreateForm').elements.name.value ||= nextBookName();
+  $('#createForm').elements.name.value ||= nextBookName();
+  $('#bookRows').innerHTML = books.map(item => {
+    const current = String(item.key) === book;
+    return `<tr class="${current ? 'book-current' : ''}"><td><strong>${escape(item.name)}</strong>${current ? '<small class="table-note">Affiché</small>' : ''}</td><td>${money.format(item.initialCash)}</td><td>${money.format(item.value)}</td><td class="${item.gain < 0 ? 'negative' : 'positive'}">${signed(item.gain)}<small class="table-note">${pct(item.gainPercent)}</small></td><td>${money.format(item.cash)}</td><td>${item.lines}</td><td>${item.operations}</td><td>${escape(date(item.createdAt))}</td><td><div class="position-row-actions">${current ? '' : `<button type="button" class="soft-button" data-book-open="${item.key}">Ouvrir</button>`}<button type="button" class="soft-button" data-book-rename="${item.key}">Renommer</button><button type="button" class="soft-button" data-book-delete="${item.key}">Supprimer</button></div></td></tr>`;
+  }).join('') || '<tr><td colspan="9" class="empty-paper">Aucun portefeuille virtuel.</td></tr>';
+}
+
+async function bookAction(path, body, done) {
+  const result = await api(path, body);
+  books = result.portfolios || books;
+  if (result.portfolio !== undefined && result.portfolio !== null) book = String(result.portfolio);
+  else if (!books.some(item => String(item.key) === book)) book = books.length ? String(books[0].key) : '';
+  storage.set('book', book);
+  const url = new URL(location.href); url.searchParams.delete('pf'); history.replaceState(null, '', url);
+  await load(); message(done);
 }
 
 function renderVirtual() {
@@ -274,36 +325,53 @@ async function lookupTrackerQuote(explicit = false, requestedEditVersion = trade
 }
 
 function renderComparison() {
-  const real=data.real, virtual=data.virtual;
-  $('#compareRealValue').textContent=money.format(real.value);
-  $('#compareVirtualValue').textContent=virtual.account?money.format(virtual.value):'—';
-  $('#comparisonEmpty').hidden=!!virtual.account && !!real.assets.length;
-  $('#comparisonEmpty').innerHTML=!virtual.account?'Créez votre portefeuille <a href="/virtuel.html">virtuel</a> pour commencer la comparaison.':!real.assets.length?'Importez vos positions dans le <a href="/index.html">portefeuille réel</a> pour comparer les deux portefeuilles.':'';
+  const real=data.real, virtuals=(data.virtuals||[]).filter(v=>v.account);
+  const selected=new Set(comparedBooks);
+  const colorOf=key=>VIRTUAL_COLORS[Math.max(0,books.findIndex(item=>String(item.key)===String(key)))%VIRTUAL_COLORS.length];
+  // Chips: every virtual portfolio can be added to or removed from the chart.
+  $('#comparisonBooks').innerHTML=books.map(item=>{const on=selected.has(String(item.key));return `<button type="button" class="book-chip${on?' active':''}" data-compare="${item.key}" aria-pressed="${on}"><i class="legend-dot" style="background:${colorOf(item.key)}"></i>${escape(item.name)}</button>`}).join('')+(books.length?'':'<span class="muted">Aucun portefeuille virtuel.</span>');
+  $('#comparisonEmpty').hidden=!!virtuals.length && !!real.assets.length;
+  $('#comparisonEmpty').innerHTML=!books.length?'Créez votre portefeuille <a href="/virtuel.html">virtuel</a> pour commencer la comparaison.':!virtuals.length?'Sélectionnez au moins un portefeuille virtuel à comparer.':!real.assets.length?'Importez vos positions dans le <a href="/index.html">portefeuille réel</a> pour comparer les portefeuilles.':'';
   const series=comparisonSeriesForPeriod(data.series,selectedComparisonRange), latest=series[series.length-1];
+  const startOf=key=>series.find(point=>Number.isFinite(point[key]));
   const periodLabel=comparisonPeriods[selectedComparisonRange].label;
   for(const button of document.querySelectorAll('#comparisonRangeTabs button')) {
     const active=button.dataset.range===selectedComparisonRange;
     button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));
   }
-  $('#comparisonPeriodLabel').textContent=`Sur la période ${periodLabel}`;
-  $('#compareRealPerformance').textContent=latest?pct(latest.real):'—';
-  $('#compareVirtualPerformance').textContent=latest?pct(latest.virtual):'—';
-  $('#performanceGap').textContent=latest?`${latest.virtual-latest.real>=0?'+':''}${number.format(latest.virtual-latest.real)} points`:'—';
-  $('#comparisonStart').textContent=series.length?`${periodLabel} · Base commune au ${date(series[0].time)}. Les deux courbes commencent à 0 %.${series.length===1?' Une seule observation disponible sur cette période.':''}`:data.series.length?`${periodLabel} · Aucun historique comparable sur cette période. Essayez une période plus longue.`:'La comparaison commencera dès que les deux portefeuilles auront une valeur positive.';
-  $('#comparisonChart').setAttribute('aria-label',`Comparaison des portefeuilles réel et virtuel en pourcentage sur la période ${periodLabel}`);
-  $('#valuationWarning').hidden=!real.issues.length && !(virtual.positions||[]).some(p=>!p.quoteAvailable);
-  drawChart($('#comparisonChart'),series,[{key:'real',color:'#839ef6'},{key:'virtual',color:'#e89d4c'}]);
-  renderPerformanceSummary(real.assets,$('#realPerformanceSummary'),'PORTEFEUILLE RÉEL');
-  renderPerformanceSummary(virtual.positions||[],$('#virtualPerformanceSummary'),'PORTEFEUILLE VIRTUEL');
+  const lines=[{key:'real',color:'#839ef6',name:'Réel'},...virtuals.map(v=>({key:'v'+v.key,color:colorOf(v.key),name:v.name}))];
+  $('#comparisonLegend').innerHTML=lines.map(line=>`<span><i class="legend-dot" style="background:${line.color}"></i> ${escape(line.name)}</span>`).join('');
+  const kpi=(label,color,value,performance,note='')=>`<article class="card"><span><i class="legend-dot" style="background:${color}"></i> ${escape(label)}</span><strong>${value}</strong><small>${performance}${note}</small></article>`;
+  $('#comparisonKpis').innerHTML=kpi('Portefeuille réel','#839ef6',money.format(real.value),latest?pct(latest.real):'—',` · ${periodLabel}`)+virtuals.map(v=>{
+    // The gap is measured over the same window: since this portfolio's first point in the period.
+    const value=latest?latest['v'+v.key]:undefined, start=startOf('v'+v.key);
+    const realSince=start&&latest&&Number.isFinite(start.real)?((100+latest.real)/(100+start.real)-1)*100:undefined;
+    const gap=Number.isFinite(value)&&Number.isFinite(realSince)?value-realSince:undefined;
+    const since=start&&series[0]&&start.time>series[0].time?` · depuis le ${date(start.time)}`:'';
+    return kpi(v.name,colorOf(v.key),money.format(v.value),Number.isFinite(value)?pct(value):'—',(Number.isFinite(gap)?` · écart ${gap>=0?'+':''}${number.format(gap)} points vs réel`:'')+since);
+  }).join('');
+  $('#comparisonKpis').style.gridTemplateColumns=`repeat(${Math.min(4,virtuals.length+1)},minmax(0,1fr))`;
+  $('#comparisonStart').textContent=series.length?`${periodLabel} · Base au ${date(series[0].time)}. Chaque courbe part de 0 % à sa première observation de la période.${series.length===1?' Une seule observation disponible sur cette période.':''}`:data.series.length?`${periodLabel} · Aucun historique comparable sur cette période. Essayez une période plus longue.`:'La comparaison commencera dès que les portefeuilles auront une valeur positive.';
+  $('#comparisonChart').setAttribute('aria-label',`Comparaison des portefeuilles en pourcentage sur la période ${periodLabel}`);
+  $('#valuationWarning').hidden=!real.issues.length && !virtuals.some(v=>(v.positions||[]).some(p=>!p.quoteAvailable));
+  drawChart($('#comparisonChart'),series,lines.length>1?lines:[{key:'real',color:'#839ef6'}]);
+  $('#comparisonSummaries').replaceChildren();
+  const summary=(positions,title)=>{const node=document.createElement('section');node.className='card performance-summary';$('#comparisonSummaries').append(node);renderPerformanceSummary(positions,node,title);};
+  summary(real.assets,'PORTEFEUILLE RÉEL');
+  for(const v of virtuals) summary(v.positions||[],v.name.toUpperCase());
 }
 
 async function load(refresh=false) {
   const comparison=document.body.dataset.page==='comparison';
   window.freenarySync?.start();
   try {
-    data=await api((comparison?'/api/comparison':'/api/virtual')+(refresh?'?refresh=1':''));
+    data=await api(comparison
+      ?'/api/comparison?portfolios='+encodeURIComponent(comparedBooks.join(','))+(refresh?'&refresh=1':'')
+      :'/api/virtual?portfolio='+encodeURIComponent(book)+(refresh?'&refresh=1':''));
   } finally { window.freenarySync?.end(); }
-  comparison?renderComparison():renderVirtual();
+  books=data.portfolios||[];
+  if(comparison) { comparedBooks=(data.selected||[]).map(String); storage.set('compare',comparedBooks.join(',')); renderComparison(); }
+  else { book=String(data.portfolio??''); if(books.length) storage.set('book',book); renderBooks(); renderVirtual(); }
 }
 
 async function action(button, task) {
@@ -315,6 +383,15 @@ async function action(button, task) {
 }
 
 $('#refreshButton').addEventListener('click',event=>action(event.currentTarget,async()=>{await load(true);message('Valeurs actualisées.');}));
+if($('#comparisonBooks')) $('#comparisonBooks').addEventListener('click',event=>{
+  const chip=event.target.closest('[data-compare]');
+  if(!chip||busy) return;
+  const key=chip.dataset.compare;
+  comparedBooks=comparedBooks.includes(key)?comparedBooks.filter(item=>item!==key):[...comparedBooks,key];
+  if(!comparedBooks.length) { message('Gardez au moins un portefeuille virtuel dans la comparaison.',true); comparedBooks=[key]; return; }
+  storage.set('compare',comparedBooks.join(','));
+  action(chip,()=>load());
+});
 if($('#comparisonRangeTabs')) $('#comparisonRangeTabs').addEventListener('click',event=>{
   const button=event.target.closest('button[data-range]');
   if(!button||!data||!comparisonPeriods[button.dataset.range]) return;
@@ -367,10 +444,35 @@ if($('#createForm')) {
       $('#positionDialog').close();await load();message(positionMode==='edit'?'Position corrigée.':'Vente enregistrée.');
     } catch(error) { if($('#positionDialog').open)$('#positionError').textContent=error.message;else message(error.message,true); }
   });});
-  $('#createForm').addEventListener('submit',event=>{event.preventDefault();const form=event.currentTarget;action(form.querySelector('button'),async()=>{
-    await api('/api/virtual/create',{initialCash:form.elements.initialCash.value});
-    await load(); message('Votre portefeuille virtuel est prêt.');
+  for(const selector of ['#createForm','#bookCreateForm']) $(selector).addEventListener('submit',event=>{event.preventDefault();const form=event.currentTarget;action(form.querySelector('button[type="submit"]'),async()=>{
+    await bookAction('/api/virtual/portfolios/create',{name:form.elements.name.value,initialCash:form.elements.initialCash.value},`Portefeuille « ${form.elements.name.value.trim()} » créé.`);
+    form.elements.name.value=nextBookName();
   });});
+  $('#bookSwitcher').addEventListener('change',event=>{
+    const value=event.target.value;
+    if(value==='__new'||value==='__manage') {
+      event.target.value=book;
+      location.hash='manage';
+      if(value==='__new') $('#bookCreateForm').elements.name.select();
+      return;
+    }
+    switchBook(value);
+  });
+  $('#bookRows').addEventListener('click',event=>{
+    const button=event.target.closest('button');
+    if(!button) return;
+    const key=button.dataset.bookOpen??button.dataset.bookRename??button.dataset.bookDelete;
+    const target=books.find(item=>String(item.key)===key);
+    if(!target) return;
+    if(button.dataset.bookOpen!==undefined) return switchBook(key);
+    if(button.dataset.bookRename!==undefined) {
+      const name=window.prompt('Nouveau nom du portefeuille virtuel',target.name);
+      if(name===null||name.trim()===target.name) return;
+      return action(button,()=>bookAction('/api/virtual/portfolios/rename',{portfolio:key,name},`Portefeuille renommé en « ${name.trim()} ».`));
+    }
+    if(!window.confirm(`Supprimer le portefeuille virtuel « ${target.name} » ? Ses positions, son journal et l’historique de son graphique seront effacés définitivement.`)) return;
+    action(button,()=>bookAction('/api/virtual/portfolios/delete',{portfolio:key,confirmed:true},`Portefeuille « ${target.name} » supprimé.`));
+  });
   $('#tradeForm').addEventListener('submit',event=>{event.preventDefault();const form=event.currentTarget;action($('#tradeSubmit'),async()=>{
     await api('/api/virtual/trade',{identifier:form.elements.identifier.value,group:form.elements.group.value,sector:form.elements.sector.value,side:form.elements.side.value,shares:form.elements.shares.value,price:form.elements.price.value,currency:form.elements.currency.value,fxRate:form.elements.fxRate.value,name:quoteName});
     await load(); form.elements.shares.value=''; updateTradePreview(); message('Opération simulée enregistrée.');

@@ -310,14 +310,15 @@ async function resetGraph() {
   }
 }
 
-async function importCsv(file){const button=$('#importButton');button.classList.add('loading');button.lastChild.textContent=' Analyse…';try{const response=await fetch('/api/import',{method:'POST',headers:{'Content-Type':'text/csv; charset=utf-8','X-Filename':file.name},body:await file.text()});const data=await response.json();if(response.status===401)return location.replace('/auth.html');if(!response.ok){if(data.details)showValidationErrors(data.details,file.name);throw new Error(data.error||'Import impossible')}portfolio=data.portfolio;render();showImportResult(data.issues,data.imported,file.name);toast(`${data.imported} lignes importées`)}catch(error){toast(error.message)}finally{button.classList.remove('loading');button.lastChild.textContent=' Importer';$('#csvInput').value=''}}
+window.addEventListener('freenary:csv-imported',event=>{const data=event.detail;event.preventDefault();portfolio=data.portfolio;render();showImportResult(data.issues,data.imported,data.file);toast(`${data.imported} lignes importées`)});
+window.addEventListener('freenary:csv-import-failed',event=>{const error=event.detail;event.preventDefault();if(error.details)showValidationErrors(error.details,error.file);toast(error.message)});
 
 async function boot(){try{const response=await fetch('/api/auth/me');if(!response.ok)return location.replace('/auth.html');currentUser=(await response.json()).user;$('#welcomeName').textContent=currentUser.name.split(/\s+/)[0];$('#accountButton').textContent=currentUser.name.split(/\s+/).map(part=>part[0]).join('').slice(0,2).toUpperCase();await load()}catch(error){toast(error.message)}}
 
 $('#resetGraphButton').addEventListener('click', resetGraph);
 $('#refreshButton').addEventListener('click',()=>load(true));
 [$('#openGroups'),$('#openGroupsBottom')].forEach(button=>button.addEventListener('click',()=>{renderDialog();$('#groupDialog').showModal()}));$('#closeDialog').addEventListener('click',()=>$('#groupDialog').close());$('#groupDialog').addEventListener('click',event=>{if(event.target===$('#groupDialog'))$('#groupDialog').close()});
-$('#importButton').addEventListener('click',()=>$('#csvInput').click());$('#csvInput').addEventListener('change',event=>{if(event.target.files[0])importCsv(event.target.files[0])});$('#showIssues').addEventListener('click',()=>showImportResult(portfolio.issues,0,portfolio.sourceName));$('#closeImportDialog').addEventListener('click',()=>$('#importDialog').close());$('#importDialog').addEventListener('click',event=>{if(event.target===$('#importDialog'))$('#importDialog').close()});
+$('#showIssues').addEventListener('click',()=>showImportResult(portfolio.issues,0,portfolio.sourceName));$('#closeImportDialog').addEventListener('click',()=>$('#importDialog').close());$('#importDialog').addEventListener('click',event=>{if(event.target===$('#importDialog'))$('#importDialog').close()});
 const realForm=$('#realTradeForm');
 realForm.elements.identifier.addEventListener('input',()=>{clearTimeout(realQuoteTimer);realQuoteName='';$('#realQuoteStatus').textContent='Recherche de la cotation…';realQuoteTimer=setTimeout(lookupRealQuote,500)});
 $('#realQuoteButton').addEventListener('click',lookupRealQuote);

@@ -1,4 +1,4 @@
-import { lang, t } from './i18n.js?v=20261203-v132';
+import { lang, t } from './i18n.js?v=20261220-v136';
 
 const THEMES = [
   { id: 'sauge', name: 'Sauge', colors: ['#e6ece3', '#f4f7f2', '#2b4036'] },
@@ -16,7 +16,7 @@ const ICONS = {
   globe: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.7 3.9 5.7 3.9 9s-1.3 6.3-3.9 9c-2.6-2.7-3.9-5.7-3.9-9S9.400 5.700 12 3z"/></svg>'
 };
 
-const VERSION = '1.3.5';
+const VERSION = '1.3.6';
 const $ = (selector, root = document) => root.querySelector(selector);
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -97,6 +97,37 @@ function languageMenu() {
   return [button, popover];
 }
 
+/* ---------- data: CSV of the real portfolio and whole-profile backup ---------- */
+function notify(text, error = false) {
+  let node = $('.shell-toast');
+  if (!node) { node = el('div', { class: 'shell-toast', role: 'status' }); document.body.append(node); }
+  node.textContent = text; node.classList.toggle('error', error); node.classList.add('show');
+  clearTimeout(node.timer); node.timer = setTimeout(() => node.classList.remove('show'), error ? 6000 : 3500);
+}
+
+const csvInput = el('input', { type: 'file', accept: '.csv,text/csv', hidden: '' });
+csvInput.addEventListener('change', async () => {
+  const file = csvInput.files[0];
+  csvInput.value = '';
+  if (!file) return;
+  notify('Analyse du CSV…');
+  window.freenarySync?.start();
+  try {
+    const response = await fetch('/api/import', { method: 'POST', headers: { 'Content-Type': 'text/csv; charset=utf-8', 'X-Filename': file.name }, body: await file.text() });
+    if (response.status === 401) return location.replace('/auth.html');
+    const data = await response.json();
+    if (!response.ok) {
+      const error = new Error(data.error || 'Import impossible'); error.details = data.details; error.file = file.name; throw error;
+    }
+    // The real-portfolio page shows the detailed import result; elsewhere a short notice is enough.
+    const event = new CustomEvent('freenary:csv-imported', { detail: { ...data, file: file.name }, cancelable: true });
+    if (window.dispatchEvent(event)) notify(`${data.imported} lignes importées dans le portefeuille réel.`);
+  } catch (error) {
+    const event = new CustomEvent('freenary:csv-import-failed', { detail: error, cancelable: true });
+    if (window.dispatchEvent(event)) notify(error.details ? `${error.message} : ${error.details.slice(0, 3).join(' · ')}` : error.message, true);
+  } finally { window.freenarySync?.end(); }
+});
+
 /* ---------- profile ---------- */
 function field(label, name, type = 'text', extra = {}) {
   return el('label', {}, label, el('input', { name, type, ...extra }));
@@ -138,6 +169,30 @@ function profileDialog() {
     } catch (error) { show(passwordMessage, error.message, true); }
   });
 
+  const backupMessage = message();
+  const backupFile = el('input', { type: 'file', name: 'backup', accept: '.json,application/json', required: '' });
+  const backupForm = el('form', {},
+    el('p', { class: 'muted' }, 'Téléchargez une sauvegarde complète de votre profil (portefeuille réel, portefeuilles virtuels, historiques des graphiques, journaux, listes TradingView, actualités et réglages), puis réimportez-la ici ou sur un autre compte Freenary.'),
+    el('a', { class: 'soft-button backup-download', href: '/api/account/export', download: '' }, '⇩ Exporter la base'),
+    el('label', {}, 'Fichier de sauvegarde (.json)', backupFile),
+    field('Confirmez avec votre mot de passe', 'password', 'password', { autocomplete: 'current-password', required: '' }), backupMessage,
+    el('button', { type: 'submit', class: 'primary-button' }, 'Importer la sauvegarde'));
+  backupForm.addEventListener('submit', async event => {
+    event.preventDefault(); show(backupMessage, '');
+    const file = backupFile.files[0];
+    if (!file) return show(backupMessage, 'Choisissez un fichier de sauvegarde.', true);
+    let backup;
+    try { backup = JSON.parse(await file.text()); } catch { return show(backupMessage, 'Ce fichier n’est pas une sauvegarde Freenary.', true); }
+    if (!confirm('Importer cette sauvegarde ? Toutes les données actuelles du compte (portefeuilles, historiques, listes, actualités) seront remplacées par celles du fichier.')) return;
+    const button = $('button[type="submit"]', backupForm); button.disabled = true;
+    show(backupMessage, 'Import en cours…');
+    try {
+      const result = await api('/api/account/import', { backup, password: backupForm.elements.password.value, confirmed: true });
+      show(backupMessage, `Sauvegarde importée : ${result.books} portefeuille(s) virtuel(s), ${result.rows} lignes. Rechargement…`);
+      setTimeout(() => location.reload(), 1200);
+    } catch (error) { show(backupMessage, error.message, true); button.disabled = false; }
+  });
+
   const dangerMessage = message();
   const confirmation = field('Confirmez avec votre mot de passe', 'password', 'password', { autocomplete: 'current-password', placeholder: 'Votre mot de passe actuel' });
   const danger = (label, warning, path, done) => el('button', { type: 'button', class: 'danger-button', onclick: async () => {
@@ -159,7 +214,7 @@ function profileDialog() {
   const dialog = el('dialog', { class: 'profile-dialog', 'aria-labelledby': 'profileTitle' },
     el('div', { class: 'profile-shell' },
       el('header', {}, el('h2', { id: 'profileTitle' }, 'Modifier le profil'), el('button', { type: 'button', class: 'dialog-close', 'aria-label': 'Fermer', onclick: () => dialog.close() }, '×')),
-      section('Profil', profileForm), section('Mot de passe', passwordForm), dangerZone));
+      section('Profil', profileForm), section('Mot de passe', passwordForm), section('Sauvegarde du profil', backupForm), dangerZone));
   dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
@@ -178,6 +233,10 @@ function renderAccount() {
   accountPopover.replaceChildren(
     el('div', { class: 'account-name' }, currentUser.name || currentUser.email), el('div', { class: 'account-email' }, currentUser.email),
     el('button', { type: 'button', class: 'menu-item', onclick: () => { closePopovers(); profileDialog(); } }, 'Modifier le profil'),
+    el('hr'),
+    el('button', { type: 'button', class: 'menu-item', onclick: () => { closePopovers(); csvInput.click(); } }, '⇧ Importer CSV'),
+    el('a', { class: 'menu-item', href: '/api/portfolio/export', download: 'assets.csv', onclick: () => closePopovers() }, '⇩ Exporter CSV'),
+    el('a', { class: 'menu-item', href: '/api/account/export', download: '', onclick: () => closePopovers() }, '⇩ Exporter la base'),
     el('hr'),
     el('button', { type: 'button', class: 'menu-item', onclick: async () => { try { await api('/api/auth/logout', {}); } finally { location.replace('/auth.html'); } } }, 'Se déconnecter'));
 }
@@ -232,7 +291,7 @@ function mount() {
     attachPopover(avatar, accountPopover);
     actions.insertBefore(themeButton, avatar); actions.insertBefore(themePopover, avatar);
     actions.insertBefore(langButton, avatar); actions.insertBefore(langPopover, avatar);
-    actions.append(accountPopover);
+    actions.append(accountPopover, csvInput);
   } else actions.append(themeButton, themePopover, langButton, langPopover);
 }
 

@@ -1,4 +1,4 @@
-import { t, lang } from './i18n.js?v=20261203-v132';
+import { t, lang } from './i18n.js?v=20261220-v136';
 
 const COLORS = { real: '#2f6fe4', virtual: '#e0861a' };
 const RADIUS = 8;

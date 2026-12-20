@@ -27,4 +27,9 @@ assert.deepEqual(comparisonSeriesForPeriod([series[0]], '1d', now),[]);
 assert.equal(comparisonSeriesForPeriod([series[5]], '1d', now)[0].real,0);
 assert.deepEqual(comparisonSeriesForPeriod([{time:now,real:-100,virtual:0}], 'all', now),[]);
 assert.equal(comparisonSeriesForPeriod([{time:now-day,real:0,virtual:0},{time:now+1,real:20,virtual:20}], '1d', now).length,1);
-console.log('PASS: comparison windows, local YTD boundary, rebased returns, input preservation, missing/single observations and zero baselines');
+const late=comparisonSeriesForPeriod([{time:now-3*day,real:0,v1:null},{time:now-2*day,real:10,v1:0},{time:now-day,real:21,v1:50}],'all',now);
+assert.equal(late[0].v1,null); // a portfolio created later stays empty until its first observation
+assert.equal(late[1].v1,0);
+assert.ok(Math.abs(late[2].v1-50)<1e-9);
+assert.ok(Math.abs(late[2].real-21)<1e-9);
+console.log('PASS: late-starting lines,  comparison windows, local YTD boundary, rebased returns, input preservation, missing/single observations and zero baselines');

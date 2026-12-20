@@ -22,13 +22,19 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
 from account import SCHEMA as ACCOUNT_SCHEMA, AccountService, migrate as migrate_account
 from news import SCHEMA as NEWS_SCHEMA, NewsService, migrate as migrate_news
-from paper import CASH_CURRENCIES, CASH_IDS, PAPER_SCHEMA, PaperService, compare_series, identifier_value, positive_number, migrate_paper
+from paper import CASH_CURRENCIES, CASH_IDS, PAPER_SCHEMA, PaperService, compare_many, compare_series, identifier_value, positive_number, migrate_paper
+import backup
+from contextlib import closing
 from trading import SCHEMA as TRADING_SCHEMA, TradingService
 from trading_workspace import SCHEMA as WORKSPACE_SCHEMA, TradingWorkspace
 from variations import market_variations, pack_market_history
 
 ROOT = Path(__file__).resolve().parent
 PUBLIC = ROOT / "public"
+try:
+    APP_VERSION = json.loads((ROOT / "package.json").read_text(encoding="utf-8")).get("version", "")
+except (OSError, ValueError):
+    APP_VERSION = ""
 DATA = ROOT.parent / "data"
 DEFAULT_CSV = DATA / "demo.csv"
 DIVIDENDS_CSV = DATA / "dividends.csv"
@@ -39,6 +45,7 @@ PORT = int(os.environ.get("PORT", "4173"))
 SESSION_COOKIE = "freenary_session"
 SESSION_SECONDS = 30 * 24 * 60 * 60
 MAX_UPLOAD = 2 * 1024 * 1024
+BACKUP_UPLOAD = 100 * 1000 * 1000
 CACHE_SECONDS = 30 * 60
 CACHE = {}
 CACHE_LOCK = threading.Lock()
@@ -1010,7 +1017,7 @@ def trading_transactions(user_id, raw_identifier):
     except Exception:
         pass
     try:
-        virtual = [p for p in paper_service.portfolio(user_id, False)["positions"] if str(p.get("identifier", "")).upper() == identifier]
+        virtual = [p for p in paper_service.portfolio(paper_service.resolve(user_id), False)["positions"] if str(p.get("identifier", "")).upper() == identifier]
         average("virtual", virtual, "shares", "pruQuote", "pruQuoteCurrency")
     except Exception:
         pass
@@ -1092,6 +1099,41 @@ def prepare_paper_import(text):
     return list(positions.values()),cash,[]
 
 
+def comparison(user_id, requested, force=False):
+    """Real portfolio against one or several virtual books; the first book by default."""
+    books = paper_service.books(user_id)
+    keys = []
+    for value in str(requested or "").split(","):
+        if value.strip():
+            try:
+                key = paper_service.resolve(user_id, value.strip())
+            except ValueError:  # forgotten selection of a deleted portfolio
+                continue
+            if key not in keys:
+                keys.append(key)
+    if not keys and books:
+        keys = [books[0]["key"]]
+    if len(keys) > 8:
+        raise ValueError("Comparez au plus 8 portefeuilles virtuels.")
+    real = build_portfolio(user_id, force)
+    names = {book["key"]: book["name"] for book in books}
+    virtuals = [{**paper_service.portfolio(key, force), "key": key, "name": names.get(key, "Virtuel")} for key in keys]
+    lines = {"real": real["series"], **{f"v{v['key']}": v["series"] for v in virtuals if v.get("account")}}
+    series = compare_many(lines, common=False) if len(lines) > 1 else []
+    return {"real": real, "virtuals": virtuals, "portfolios": books, "selected": keys, "series": series}
+
+
+def import_backup(user_id, data):
+    if data.get("confirmed") is not True:
+        raise ValueError("Veuillez confirmer l’import de la sauvegarde.")
+    with portfolio_lock(user_id), closing(db_connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        account_service.verify(db, user_id, data.get("password"))
+        result = backup.import_profile(db, user_id, data.get("backup"), account_service._erase)
+    forget_user_files(user_id)
+    return result
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(PUBLIC), **kwargs)
@@ -1110,14 +1152,14 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def body(self):
+    def body(self, limit=None):
         length = int(self.headers.get("Content-Length", "0"))
-        if length > MAX_UPLOAD:
-            raise ValueError("fichier trop volumineux (maximum 2 Mo)")
+        if length > (limit or MAX_UPLOAD):
+            raise ValueError(f"fichier trop volumineux (maximum {(limit or MAX_UPLOAD) // 1_000_000} Mo)")
         return self.rfile.read(length)
 
-    def json_body(self):
-        return json.loads(self.body().decode("utf-8"))
+    def json_body(self, limit=None):
+        return json.loads(self.body(limit).decode("utf-8"))
 
     def session_token(self):
         cookie = SimpleCookie(self.headers.get("Cookie", ""))
@@ -1155,10 +1197,12 @@ class Handler(SimpleHTTPRequestHandler):
         user = self.require_user()
         if not user:
             return
-        data = self.json_body()
+        data = self.json_body(BACKUP_UPLOAD if parsed.path == "/api/account/import" else None)
         if not isinstance(data, dict):
             raise ValueError("Données invalides.")
         uid, action = user["id"], parsed.path.rsplit("/", 1)[-1]
+        if action == "import":
+            return self.send_json(200, import_backup(uid, data))
         if action == "profile":
             return self.send_json(200, {"user": account_service.update_profile(uid, data)})
         if action == "settings":
@@ -1247,7 +1291,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {"error": str(error)})
             except Exception:
                 return self.send_json(500, {"error": "Historique momentanément indisponible."})
-        if parsed.path in {"/api/virtual", "/api/virtual/quote", "/api/virtual/fx", "/api/comparison"}:
+        if parsed.path in {"/api/virtual", "/api/virtual/quote", "/api/virtual/fx", "/api/comparison", "/api/virtual/portfolios"}:
             user = self.require_user()
             if not user:
                 return
@@ -1259,12 +1303,17 @@ class Handler(SimpleHTTPRequestHandler):
                 if parsed.path == "/api/virtual/quote":
                     quote_data=paper_quote(query.get("identifier", [""])[0])
                     return self.send_json(200, {key:value for key,value in quote_data.items() if key!='marketHistory'})
-                virtual = paper_service.portfolio(user["id"], force)
+                if parsed.path == "/api/virtual/portfolios":
+                    return self.send_json(200, {"portfolios": paper_service.books(user["id"])})
                 if parsed.path == "/api/virtual":
-                    return self.send_json(200, enrich_virtual(virtual, user["id"]))
-                real = build_portfolio(user["id"], force)
-                series = compare_series(real["series"], virtual["series"])
-                return self.send_json(200, {"real": real, "virtual": virtual, "series": series})
+                    books = paper_service.books(user["id"])
+                    try:
+                        key = paper_service.resolve(user["id"], query.get("portfolio", [""])[0])
+                    except ValueError:  # a deleted or foreign portfolio: show the default one
+                        key = paper_service.resolve(user["id"])
+                    virtual = enrich_virtual(paper_service.portfolio(key, force), user["id"])
+                    return self.send_json(200, {**virtual, "portfolio": key, "portfolios": books})
+                return self.send_json(200, comparison(user["id"], query.get("portfolios", [""])[0], force))
             except ValueError as error:
                 return self.send_json(400, {"error": str(error)})
             except Exception as error:
@@ -1272,6 +1321,21 @@ class Handler(SimpleHTTPRequestHandler):
         if parsed.path == "/api/auth/me":
             user = self.current_user()
             return self.send_json(200 if user else 401, {"user": account_service.profile(user["id"])} if user else {"error": "authentication_required"})
+        if parsed.path == "/api/account/export":
+            user = self.require_user()
+            if not user:
+                return
+            with db_connect() as db:
+                content = json.dumps(backup.export_profile(db, user["id"], APP_VERSION), ensure_ascii=False, separators=(",", ":")).encode()
+            stamp = datetime.now().strftime("%Y%m%d-%H%M")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="freenary-{stamp}.json"')
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
+            return
         if parsed.path == "/api/portfolio/export":
             user = self.require_user()
             if not user:
@@ -1377,19 +1441,20 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ValueError('Données invalides.')
                 if parsed.path in {"/api/virtual/reset-graph", "/api/virtual/reset-simulation", "/api/virtual/position/sell"} and data.get('confirmed') is not True:
                     raise ValueError('Veuillez confirmer cette opération.')
+                key = paper_service.resolve(user['id'], data.get('portfolio'))
                 if parsed.path == "/api/virtual/reset-simulation":
-                    paper_service.reset_simulation(user['id'],data.get('initialCash'))
+                    paper_service.reset_simulation(key,data.get('initialCash'))
                 elif parsed.path == "/api/virtual/reset-graph":
-                    paper_service.reset_graph(user['id'])
+                    paper_service.reset_graph(key)
                 elif parsed.path == "/api/virtual/position/edit":
-                    paper_service.edit_position(user['id'],data)
+                    paper_service.edit_position(key,data)
                 elif parsed.path == "/api/virtual/cash":
-                    paper_service.set_cash(user['id'],data)
+                    paper_service.set_cash(key,data)
                 else:
                     sell_all=data.get('sellAll',True)
                     if not isinstance(sell_all,bool) or (not sell_all and 'shares' not in data):
                         raise ValueError('Indiquez une quantité à vendre ou choisissez Tout vendre.')
-                    paper_service.trade(user['id'],{**data,'side':'sell','shares':data.get('shares',1),'sellAll':sell_all})
+                    paper_service.trade(key,{**data,'side':'sell','shares':data.get('shares',1),'sellAll':sell_all})
                 return self.send_json(200, {'ok':True})
             if parsed.path in {"/api/virtual/create", "/api/virtual/trade"}:
                 user = self.require_user()
@@ -1399,10 +1464,29 @@ class Handler(SimpleHTTPRequestHandler):
                 if not isinstance(data, dict):
                     raise ValueError("Données invalides.")
                 if parsed.path == "/api/virtual/create":
-                    paper_service.create(user["id"], data.get("initialCash"))
+                    paper_service.create(paper_service.resolve(user["id"]), data.get("initialCash"))
                 else:
-                    paper_service.trade(user["id"], data)
+                    paper_service.trade(paper_service.resolve(user["id"], data.get("portfolio")), data)
                 return self.send_json(200, {"ok": True})
+            if parsed.path in {"/api/virtual/portfolios/create", "/api/virtual/portfolios/rename", "/api/virtual/portfolios/delete"}:
+                user = self.require_user()
+                if not user:
+                    return
+                data = self.json_body()
+                if not isinstance(data, dict):
+                    raise ValueError("Données invalides.")
+                action = parsed.path.rsplit("/", 1)[-1]
+                key = data.get("portfolio")
+                if action == "create":
+                    key = paper_service.create_book(user["id"], data.get("name"), data.get("initialCash"))
+                elif action == "rename":
+                    paper_service.rename_book(user["id"], key, data.get("name"))
+                else:
+                    if data.get("confirmed") is not True:
+                        raise ValueError("Veuillez confirmer la suppression.")
+                    paper_service.delete_book(user["id"], key)
+                    key = None
+                return self.send_json(200, {"portfolio": key, "portfolios": paper_service.books(user["id"])})
             if parsed.path == "/api/auth/register":
                 data = self.json_body()
                 email, password = str(data.get("email", "")).strip().lower(), str(data.get("password", ""))

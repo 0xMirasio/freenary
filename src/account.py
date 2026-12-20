@@ -104,6 +104,12 @@ class AccountService:
 
     def _erase(self, db, user_id):
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+        if "paper_books" in tables:
+            # Extra virtual portfolios store their own (negative) key in the paper tables' user_id column.
+            for (key,) in db.execute("SELECT key FROM paper_books WHERE user_id=? AND key<>?", (user_id, user_id)).fetchall():
+                for table in tables:
+                    if table.startswith("paper_") and table != "paper_books":
+                        db.execute(f'DELETE FROM "{table}" WHERE user_id=?', (key,))
         for table in tables:
             if table in ("users", "sessions", "user_settings"):
                 continue

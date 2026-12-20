@@ -143,3 +143,14 @@ table{min-width:1240px}th:nth-last-child(-n+7),td:nth-last-child(-n+7){text-alig
 .dividend-list>p{grid-column:1/-1}
 .virtual-gain{flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:6px 24px}
 @media(max-width:700px){.dividend-list{grid-template-columns:1fr}.view-tabs{width:100%}}
+/* Several virtual portfolios: header switcher, Gestion view and comparison chips (v1.3.6) */
+.book-switcher{height:38px;max-width:220px;border:1px solid var(--warm-line);background:var(--warm-bg);color:var(--warm-ink);border-radius:11px;padding:0 10px;font:inherit;font-size:12px;font-weight:600;cursor:pointer;text-overflow:ellipsis}
+.book-table td{vertical-align:middle}.book-table tr.book-current td{background:var(--s2)}
+.comparison-books{padding:20px 28px;margin-bottom:20px}.comparison-books .summary-explanation{margin:10px 0 0}
+.book-chips{display:flex;flex-wrap:wrap;gap:8px}
+.book-chip{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line2);background:transparent;color:var(--muted);border-radius:20px;padding:7px 13px;font-size:12px;font-weight:600;cursor:pointer}
+.book-chip .legend-dot{width:9px;height:9px;border-radius:50%;opacity:.35}
+.book-chip.active{background:var(--paper);color:var(--ink);border-color:var(--warm-line);box-shadow:0 2px 8px rgba(0,0,0,.06)}.book-chip.active .legend-dot{opacity:1}
+.comparison-summaries{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:20px}
+@media(max-width:1050px){.paper-kpis#comparisonKpis{grid-template-columns:1fr!important}}
+@media(max-width:650px){.book-switcher{max-width:130px}.comparison-summaries{grid-template-columns:1fr}}

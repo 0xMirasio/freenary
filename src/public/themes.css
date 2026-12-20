@@ -60,3 +60,7 @@ main.is-loading>*:not(.main-loader){opacity:.4;transition:opacity .25s;pointer-e
 @keyframes sync-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.main-loader svg{animation-duration:2.4s}}
 #refreshButton.is-syncing{animation:sync-spin .9s linear infinite;pointer-events:none}
+a.menu-item{text-decoration:none;box-sizing:border-box}
+.backup-download{align-self:flex-start;text-decoration:none;display:inline-flex;align-items:center}
+.shell-toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);z-index:200;max-width:min(560px,92vw);background:var(--ink);color:var(--paper);padding:11px 16px;border-radius:12px;font-size:13px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.18);opacity:0;pointer-events:none;transition:opacity .2s,transform .2s}
+.shell-toast.show{opacity:1;transform:translate(-50%,0)}.shell-toast.error{background:var(--red-ink)}
