@@ -1,3 +1,4 @@
+import { getView, setView, page } from '/ui-state.js?v=20261220-v150';
 /* Tab bar shared by the real, virtual and news pages. Panels are [data-tab-panel] elements; the choice is kept in the URL hash. */
 export function mountTabs(bar, { initial, onChange } = {}) {
   const buttons = [...bar.querySelectorAll('[data-tab]')];
@@ -17,6 +18,7 @@ export function mountTabs(bar, { initial, onChange } = {}) {
     }
     for (const panel of panels) panel.hidden = panel.dataset.tabPanel !== name;
     if (remember && location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
+    setView(`${page}.tab`, name);
     window.dispatchEvent(new Event('resize')); // charts drawn while hidden measure themselves again
     onChange?.(name);
     return name;
@@ -35,5 +37,6 @@ export function mountTabs(bar, { initial, onChange } = {}) {
     event.preventDefault();
   });
   window.addEventListener('hashchange', () => select(location.hash.slice(1), { remember: false }));
-  return select(location.hash.slice(1), { remember: false });
+  // A link with #tab wins; otherwise the tab the user left the page on.
+  return select(location.hash.slice(1) || getView(`${page}.tab`, initial), { remember: false });
 }

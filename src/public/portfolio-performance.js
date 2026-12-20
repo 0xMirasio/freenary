@@ -1,3 +1,4 @@
+import { getView, setView, page } from '/ui-state.js?v=20261220-v150';
 const cv = name => (window.cssVar ? window.cssVar(name) : '') || '#888';
 const DAY = 86_400_000;
 const periods = {
@@ -58,12 +59,13 @@ export function tickLabel(time, format) {
 export function mountPortfolioPerformance(container, {
   fractionDigits = 0,
   resetId = 'resetGraphButton',
-  emptyMessage = 'Importez un CSV pour commencer le suivi'
+  emptyMessage = 'Importez un CSV pour commencer le suivi',
+  viewKey = `${page}.value`
 } = {}) {
   const euro = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { style: 'currency', currency: 'EUR', maximumFractionDigits: fractionDigits });
   const signedEuro = value => Number.isFinite(value) ? `${value >= 0 ? '+' : '−'}${euro.format(Math.abs(value))}` : '—';
   const percent = value => Number.isFinite(value) ? `${value >= 0 ? '+' : ''}${decimal.format(value)} %` : '—';
-  let selected = '1d';
+  let selected = getView(`${viewKey}.range`, '1d', periods); // the period the user left this chart on
   let observations = [];
 
   container.innerHTML = `
@@ -197,6 +199,7 @@ export function mountPortfolioPerformance(container, {
     const button = event.target.closest('button[data-range]');
     if (!button) return;
     selected = button.dataset.range;
+    setView(`${viewKey}.range`, selected);
     for (const tab of tabs.querySelectorAll('button')) {
       tab.classList.toggle('active', tab === button);
       tab.setAttribute('aria-pressed', String(tab === button));

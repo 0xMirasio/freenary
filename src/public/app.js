@@ -1,10 +1,10 @@
-import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v144';
-import { mountPerformanceCharts } from '/perf-charts.js?v=20261220-v144';
-import { createPositionTable } from '/positions.js?v=20261203-v120';
+import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v150';
+import { mountPerformanceCharts } from '/perf-charts.js?v=20261220-v150';
+import { createPositionTable } from '/positions.js?v=20261220-v150';
 import { nativePriceOnlyMarkup } from '/quotes.js?v=20261202-shared-performance';
 import { renderPerformanceSummary } from '/stats.js?v=20261220-v141';
 import { aggregate, compactEuro, mountAllocation } from '/allocation.js?v=20261203-v120';
-import { mountTabs } from '/tabs.js?v=20261203-v120';
+import { mountTabs } from '/tabs.js?v=20261220-v150';
 const euro = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 const operationEuros = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), {style:'currency',currency:'EUR',maximumFractionDigits:4});
 const operationNumber = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), {maximumFractionDigits:8});

@@ -24,6 +24,7 @@ from account import SCHEMA as ACCOUNT_SCHEMA, AccountService, migrate as migrate
 from news import SCHEMA as NEWS_SCHEMA, NewsService, migrate as migrate_news
 from paper import CASH_CURRENCIES, CASH_IDS, PAPER_SCHEMA, PaperService, compare_many, compare_series, identifier_value, positive_number, migrate_paper
 import backup
+from view_state import SCHEMA as VIEW_SCHEMA, ViewStateService
 from contextlib import closing
 from trading import SCHEMA as TRADING_SCHEMA, TradingService
 from trading_workspace import SCHEMA as WORKSPACE_SCHEMA, TradingWorkspace
@@ -122,6 +123,7 @@ def init_state():
         db.executescript(WORKSPACE_SCHEMA)
         db.executescript(NEWS_SCHEMA)
         db.executescript(ACCOUNT_SCHEMA)
+        db.executescript(VIEW_SCHEMA)
         migrate_account(db)
         migrate_news(db)
         migrate_paper(db)
@@ -1105,6 +1107,7 @@ def forget_user_files(user_id):
 
 
 account_service = AccountService(db_connect, password_digest, forget_user_files)
+view_state = ViewStateService(db_connect)
 news_service = NewsService(db_connect, tradingview_instruments)
 
 
@@ -1427,6 +1430,11 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {"error": str(error)})
             except Exception as error:
                 return self.send_json(500, {"error": str(error)})
+        if parsed.path == "/api/view-state":
+            user = self.require_user()
+            if not user:
+                return
+            return self.send_json(200, {"state": view_state.state(user["id"])})
         if parsed.path == "/api/suggestions":
             user = self.require_user()
             if not user:
@@ -1582,6 +1590,14 @@ class Handler(SimpleHTTPRequestHandler):
                 else:
                     paper_service.trade(paper_service.resolve(user["id"], data.get("portfolio")), data)
                 return self.send_json(200, {"ok": True})
+            if parsed.path == "/api/view-state":
+                user = self.require_user()
+                if not user:
+                    return
+                data = self.json_body()
+                if not isinstance(data, dict):
+                    raise ValueError("Données invalides.")
+                return self.send_json(200, {"state": view_state.update(user["id"], data.get("state"))})
             if parsed.path in {"/api/virtual/portfolios/create", "/api/virtual/portfolios/rename", "/api/virtual/portfolios/delete"}:
                 user = self.require_user()
                 if not user:

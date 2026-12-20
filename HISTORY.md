@@ -50,3 +50,11 @@ Fix: a brand-new virtual portfolio (a single value point) crashed the Dashboard 
 stopped the page before its investments table (and the cash line) was drawn. HTML pages are sent with
 `Cache-Control: no-cache` so a deploy is picked up without a hard refresh. "Performance par période": every bar shows
 its % in small, above a rise and below a fall, in the bar's colour (also with several portfolios).
+
+## 1.5.0
+
+The view the user leaves is restored when coming back, on every page and every device: Dashboard tab, value chart
+period, performance period and D/M/Y, positions grouping / variation / sort (real and virtual), displayed virtual
+portfolio, compared portfolios and comparison period, TradingView instrument, period, volume, pre/post, trades and PRU
+options, news time. Stored server-side (table `view_state`), included in the database export; on import the saved
+virtual portfolio keys follow the new keys.

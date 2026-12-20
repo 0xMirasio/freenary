@@ -2,7 +2,8 @@
    - a line of the performance (%) since the start of the chosen period, with its highest and lowest points;
    - bars of the performance per day (31 days), month (12 months) or year (up to 20 years).
    Inputs are value histories [{time, value}]; several lines can be drawn for the comparison. */
-import { timeTicks, tickLabel } from '/portfolio-performance.js?v=20261220-v144';
+import { timeTicks, tickLabel } from '/portfolio-performance.js?v=20261220-v150';
+import { getView, setView, page } from '/ui-state.js?v=20261220-v150';
 
 const cv = name => (window.cssVar ? window.cssVar(name) : '') || '#888';
 const DAY = 86_400_000;
@@ -211,8 +212,8 @@ function tabs(options, selected, name) {
 }
 
 /** Mounts the two performance cards in container. update(lines) takes [{name, color, series:[{time,value}]}]. */
-export function mountPerformanceCharts(container, { markExtremes = true, initialRange = '1m', showLine = true } = {}) {
-  let range = initialRange, mode = 'D', lines = [];
+export function mountPerformanceCharts(container, { markExtremes = true, initialRange = '1m', showLine = true, viewKey = `${page}.performance` } = {}) {
+  let range = getView(`${viewKey}.range`, initialRange, PERIODS), mode = getView(`${viewKey}.mode`, 'D', BUCKETS), lines = [];
   const periodOptions = Object.fromEntries(Object.entries(PERIODS).map(([key, period]) => [key, period.label]));
   container.innerHTML = `
     ${showLine ? `<article class="card perf-card"><div class="card-heading"><div><p class="eyebrow">PERFORMANCE</p><h2>Évolution de la performance</h2></div><div class="chart-legend perf-legend"></div></div>
@@ -234,7 +235,8 @@ export function mountPerformanceCharts(container, { markExtremes = true, initial
     const button = event.target.closest('.perf-tabs button[data-key]');
     if (!button) return;
     const group = button.parentElement;
-    if (button.dataset.key in PERIODS) range = button.dataset.key; else mode = button.dataset.key;
+    if (button.dataset.key in PERIODS) { range = button.dataset.key; setView(`${viewKey}.range`, range); }
+    else { mode = button.dataset.key; setView(`${viewKey}.mode`, mode); }
     for (const item of group.querySelectorAll('button')) { item.classList.toggle('active', item === button); item.setAttribute('aria-pressed', String(item === button)); }
     draw();
   });

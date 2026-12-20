@@ -1,4 +1,5 @@
-import { mountTabs } from '/tabs.js?v=20261203-views';
+import { mountTabs } from '/tabs.js?v=20261220-v150';
+import { getView, setView } from '/ui-state.js?v=20261220-v150';
 const $ = selector => document.querySelector(selector);
 const dateFormat = new Intl.DateTimeFormat((globalThis.LOCALE||'fr-FR'), { dateStyle: 'medium', timeStyle: 'short' });
 const state = { config: null, selected: new Set(), page: 1, filter: '' };
@@ -181,8 +182,10 @@ $('#newsGenerate').addEventListener('click', async () => {
     $('#newsPromptText').value = prompt; $('#newsPromptDialog').showModal();
   } catch (error) { $('#newsSetupError').textContent = error.message; }
 });
-try { $('#newsTime').value = localStorage.getItem('freenary.newsTime') || '08:00'; } catch { /* storage unavailable */ }
-$('#newsTime').addEventListener('change', () => { try { localStorage.setItem('freenary.newsTime', $('#newsTime').value); } catch { /* ignore */ } });
+let legacyTime = null;
+try { legacyTime = localStorage.getItem('freenary.newsTime'); } catch { /* storage unavailable */ }
+$('#newsTime').value = getView('news.time', legacyTime || '08:00');
+$('#newsTime').addEventListener('change', () => setView('news.time', $('#newsTime').value));
 mountTabs($('#viewTabs'), { initial: 'feed' });
 $('#newsPromptClose').addEventListener('click', () => $('#newsPromptDialog').close());
 $('#newsPromptCopy').addEventListener('click', async () => {

@@ -1,13 +1,14 @@
 const cv = name => (window.cssVar ? window.cssVar(name) : '') || '#888';
-import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v144';
-import { mountPerformanceCharts, drawLines } from '/perf-charts.js?v=20261220-v144';
-import { createPositionTable } from '/positions.js?v=20261203-v120';
+import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v150';
+import { mountPerformanceCharts, drawLines } from '/perf-charts.js?v=20261220-v150';
+import { createPositionTable } from '/positions.js?v=20261220-v150';
 import { formatNativePrice } from '/quotes.js?v=20261202-shared-performance';
 import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=20261220-v141';
 import { aggregate, compactEuro, mountAllocation } from '/allocation.js?v=20261203-v120';
-import { mountTabs } from '/tabs.js?v=20261203-v120';
+import { mountTabs } from '/tabs.js?v=20261220-v150';
 import { comparisonPeriods, comparisonSeriesForPeriod } from '/comparison.js?v=20261220-v140';
 
+import { getView, setView } from '/ui-state.js?v=20261220-v150';
 const $ = selector => document.querySelector(selector);
 const money = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { style:'currency', currency:'EUR', maximumFractionDigits:2 });
 const dollars = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { style:'currency', currency:'USD', currencyDisplay:'code', maximumFractionDigits:2 });
@@ -25,14 +26,15 @@ let quoteName = '';
 let selectedPosition;
 let positionMode;
 let positionEditCurrency = 'EUR';
-let selectedComparisonRange = '1d';
+let selectedComparisonRange = getView('comparison.range', '1d', comparisonPeriods);
 let comparisonRedraw = null;
 let quoteLookupTimer;
 let quoteSequence = 0;
 let quoteController;
 let tradeEditVersion = 0;
 let historyPage = 1;
-const storage = { get(key){try{return localStorage.getItem('freenary.'+key)}catch{return null}}, set(key,value){try{localStorage.setItem('freenary.'+key,value)}catch{/* storage unavailable */}} };
+// Displayed virtual portfolio and compared portfolios are part of the user's saved view state.
+const storage = { get(key){return getView(key==='book'?'virtual.book':'comparison.books',null)}, set(key,value){setView(key==='book'?'virtual.book':'comparison.books',value)} };
 let book = new URLSearchParams(location.search).get('pf') || storage.get('book') || '';
 let books = [];
 let comparedBooks = (storage.get('compare') || '').split(',').filter(Boolean);
@@ -415,7 +417,7 @@ if($('#comparisonBooks')) $('#comparisonBooks').addEventListener('click',event=>
 if($('#comparisonRangeTabs')) $('#comparisonRangeTabs').addEventListener('click',event=>{
   const button=event.target.closest('button[data-range]');
   if(!button||!data||!comparisonPeriods[button.dataset.range]) return;
-  selectedComparisonRange=button.dataset.range;renderComparison();
+  selectedComparisonRange=button.dataset.range;setView('comparison.range',selectedComparisonRange);renderComparison();
 });
 
 if($('#createForm')) {

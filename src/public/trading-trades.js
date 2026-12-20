@@ -1,4 +1,5 @@
 import { t, lang } from './i18n.js?v=20261220-v136';
+import { getView, setView } from '/ui-state.js?v=20261220-v150';
 
 const COLORS = { real: '#2f6fe4', virtual: '#e0861a' };
 const RADIUS = 8;
@@ -9,13 +10,12 @@ const KINDS = {
 
 /** Draws the user's real / virtual buys and sells on the candles, and their average cost (PRU) as a full-width line. */
 export function mountTrades({ chart, series, host, button, pruButton, pruSelect, api, getCandles, getCurrency, formatTime, formatMoney, blocked }) {
-  let visible = true, pruVisible = true, pruSource = 'both';
-  try {
-    visible = localStorage.getItem('freenary.trades') !== '0';
-    pruVisible = localStorage.getItem('freenary.pru') !== '0';
-    pruSource = ['real', 'virtual', 'both'].includes(localStorage.getItem('freenary.pruSource')) ? localStorage.getItem('freenary.pruSource') : 'both';
-  } catch { /* storage unavailable */ }
-  const remember = (key, value) => { try { localStorage.setItem(key, value); } catch { /* ignore */ } };
+  // Saved view state of the user (former localStorage values are migrated once).
+  const legacy = key => { try { return localStorage.getItem(key); } catch { return null; } };
+  let visible = getView('trading.trades', legacy('freenary.trades') !== '0', [true, false]);
+  let pruVisible = getView('trading.pru', legacy('freenary.pru') !== '0', [true, false]);
+  let pruSource = getView('trading.pruSource', ['real', 'virtual', 'both'].includes(legacy('freenary.pruSource')) ? legacy('freenary.pruSource') : 'both', ['real', 'virtual', 'both']);
+  const remember = (key, value) => setView({ 'freenary.trades': 'trading.trades', 'freenary.pru': 'trading.pru', 'freenary.pruSource': 'trading.pruSource' }[key], value === '1' ? true : value === '0' ? false : value);
   let identifier = '';
   let transactions = [];
   let costs = [];

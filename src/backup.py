@@ -5,6 +5,7 @@ dumped (secrets such as sessions and news tokens excepted). Virtual portfolios (
 tables) are keyed by book; on import they receive fresh keys, and integer row ids are
 reallocated so a backup can be restored on any server.
 """
+import json
 import time
 
 FORMAT = "freenary-backup"
@@ -115,6 +116,16 @@ def import_profile(db, user_id, backup, erase):
                 folders[old_id] = cursor.lastrowid
                 continue
             db.execute(f'INSERT OR REPLACE INTO "{table}"({",".join(names)}) VALUES({",".join("?" * len(names))})', values)
+    # Saved views name virtual portfolios by key: follow the new keys.
+    if "view_state" in local:
+        remap = lambda value: str(mapping.get(int(value), value)) if str(value).lstrip("-").isdigit() else value
+        for key, value in db.execute("SELECT key,value FROM view_state WHERE user_id=? AND key IN ('virtual.book','comparison.books')", (user_id,)).fetchall():
+            try:
+                saved = json.loads(value)
+            except ValueError:
+                continue
+            saved = ",".join(remap(item) for item in str(saved).split(",") if item) if key == "comparison.books" else remap(saved)
+            db.execute("UPDATE view_state SET value=? WHERE user_id=? AND key=?", (json.dumps(saved), user_id, key))
     # Folder ids were reallocated: point nested folders and ordered trackers to the new ones.
     for old, new in folders.items():
         db.execute("UPDATE trading_folders SET parent_id=? WHERE user_id=? AND parent_id=? AND id<>?", (-new, user_id, old, new))

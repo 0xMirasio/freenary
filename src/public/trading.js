@@ -1,9 +1,10 @@
 import {
   CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, TickMarkType, createChart
 } from './vendor/lightweight-charts-5.2.0.mjs';
+import { getView, setView } from '/ui-state.js?v=20261220-v150';
 import { calculateTrend, trendLines } from './trading-indicators.js?v=20261202-archive';
 import { mountWatchlist } from './trading-watchlist.js?v=20261202-workspace';
-import { mountTrades } from './trading-trades.js?v=20261202-pru';
+import { mountTrades } from './trading-trades.js?v=20261220-v150';
 import { mountResistance } from './trading-drawings.js?v=20261202-delete';
 
 const $ = selector => document.querySelector(selector);
@@ -19,16 +20,17 @@ let instruments = [];
 let folders = [];
 let preferencesLoaded = false;
 let selected = '';
-let period = '1h';
+// The instrument, period and display options are restored as the user left them.
+let period = getView('trading.period', '1h', ['1h', '1d', '1m', '6m', '1y', 'all']);
 let data;
-let extended = true;
+let extended = getView('trading.extended', true, [true, false]);
 let chartRequest = 0;
 let listRequest = 0;
 let measureActive = false;
 let candles = [];
 let keyboardIndex = null;
 let candlesByTime = new Map();
-let volumeVisible = true;
+let volumeVisible = getView('trading.volume', true, [true, false]);
 let archiveRequest = null;
 let archiveRetryAt = 0;
 let changingSeries = false;
@@ -180,7 +182,7 @@ async function loadWatchlist(preferred) {
   const result = await api('/api/trading');
   if (token !== listRequest) return;
   applyWatchState(result);
-  const next = instruments.find(item => item.identifier === (preferred || selected)) || instruments[0];
+  const next = instruments.find(item => item.identifier === (preferred || selected || getView('trading.instrument', ''))) || instruments[0];
   if (next) await select(next.identifier, next.identifier === selected && Boolean(data));
   else {
     chartRequest++;
@@ -280,6 +282,7 @@ async function select(identifier, preserveView = false) {
   const previouslyArchived = preserveView && data?.archiveLoaded;
   $('#marketArchiveStatus').textContent = '';
   selected = identifier;
+  setView('trading.instrument', identifier);
   resistance.load(identifier);
   loadMeasure(identifier);
   trades.load(identifier);
@@ -678,15 +681,26 @@ chartHost.addEventListener('keydown', event => {
   }
 });
 
+// Show the restored view state on the controls.
+for (const option of $('#marketPeriods').querySelectorAll('[data-period]')) option.setAttribute('aria-pressed', String(option.dataset.period === period));
+$('#marketVolume').setAttribute('aria-pressed', String(volumeVisible));
+$('#marketExtended').setAttribute('aria-pressed', String(extended));
+if (!volumeVisible) {
+  volumeSeries.applyOptions({ visible: false });
+  series.priceScale().applyOptions({ scaleMargins: { top: 0.13, bottom: 0.09 } });
+}
+
 $('#marketPeriods').addEventListener('click', event => {
   const button = event.target.closest('[data-period]');
   if (!button || period === button.dataset.period) return;
   period = button.dataset.period;
+  setView('trading.period', period);
   for (const option of $('#marketPeriods').querySelectorAll('button')) option.setAttribute('aria-pressed', String(option === button));
   if (selected) select(selected);
 });
 $('#marketVolume').addEventListener('click', event => {
   volumeVisible = !volumeVisible;
+  setView('trading.volume', volumeVisible);
   event.currentTarget.setAttribute('aria-pressed', String(volumeVisible));
   volumeSeries.applyOptions({ visible: volumeVisible });
   series.priceScale().applyOptions({ scaleMargins: { top: 0.13, bottom: volumeVisible ? 0.24 : 0.09 } });
@@ -717,6 +731,7 @@ $('#marketTrend').addEventListener('click', async event => {
 });
 $('#marketExtended').addEventListener('click', event => {
   extended = !extended;
+  setView('trading.extended', extended);
   event.currentTarget.setAttribute('aria-pressed', String(extended));
   if (selected) select(selected);
 });
