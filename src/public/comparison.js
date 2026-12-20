@@ -1,10 +1,11 @@
 export const comparisonPeriods = {
-  '1d': { label: '1D', duration: 864e5 },
-  '7d': { label: '7D', duration: 7 * 864e5 },
+  '1d': { label: '1J', duration: 864e5 },
+  '7d': { label: '7J', duration: 7 * 864e5 },
   '1m': { label: '1M', duration: 30 * 864e5 },
   '3m': { label: '3M', duration: 91 * 864e5 },
+  '6m': { label: '6M', duration: 183 * 864e5 },
   ytd: { label: 'YTD', duration: 'ytd' },
-  all: { label: 'ALL Time', duration: Infinity },
+  all: { label: 'TOUT', duration: Infinity },
 };
 
 export function comparisonSeriesForPeriod(series, range, now = Date.now()) {

@@ -1,0 +1,35 @@
+# Freenary — version history and plan
+
+## 1.3.5
+
+A portfolio snapshot is no longer recorded when some quotes are missing (a partial total had drawn a
+alse drop from 22 486 € to 525 € on 19/11/2026; that point was removed from the history).
+
+## 1.3.6
+Import CSV / Export CSV moved to the profile menu; new "Exporter la base" JSON backup, re-importable from
+the profile dialog (password required). Several virtual portfolios: create, rename, delete, switch from the header,
+Gestion" view; the existing one became "Virtuel 1". Comparison: choose the virtual portfolios to plot, each line
+starts at its own first observation.
+
+## 1.3.7
+Value charts: points placed at their real time, hour ticks on 1D (days / months on longer views),
+time in the tooltip, readable value axis on flat lines.
+
+## 1.4.0
+
+"Valeur totale" renamed "Dashboard". Under the value chart: performance (%) line with
+1J/7J/1M/3M/6M/YTD/Tout, and performance bars D (31 days) / M (12 months) / Y (up to 20 years), green up / red
+down with the % above each bar. Duplicate 1A period removed (same as YTD). Highest / lowest point with a dotted line
+on the value and performance charts (not on the comparison). Same bars on the comparison, one colour per portfolio.
+"Bilan des positions" synthesis moved to the bottom of "Mes investissements"; the tab becomes "Historique".
+
+## Planned
+
+- **1.4.1** — Remove explanatory sub-texts (comparison base and explanation, "Somme des plus et moins-values
+  latentes…", "Variation du cours appliquée…", "Saisissez l'ISIN ou le ticker…", "Valeurs au dernier cours
+  connu…") and don't add new ones. Column "Prix actuel · devise de cotation" → "Prix actuel". Journal of operations:
+  show the stock name and logo when known.
+- **1.4.2** — "Ajouter une opération" (virtual): default envelope "Virtuel". Autocomplete envelopes and sectors from
+  saved values (e.g. "CTO De" → "CTO Degiro", "Neo" → "Neoclouds").
+- **1.4.3** — Avoid re-syncing on every tab / page switch when nothing changed: cache data (server and browser) and
+  refresh only when needed.

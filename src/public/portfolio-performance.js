@@ -7,7 +7,6 @@ const periods = {
   '3m': ['3M', 'sur 3 mois', 91 * DAY],
   '6m': ['6M', 'sur 6 mois', 183 * DAY],
   ytd: ['YTD', 'depuis janvier', 'ytd'],
-  '1y': ['1A', 'sur 1 an', 365 * DAY],
   all: ['TOUT', 'depuis le début', Infinity]
 };
 
@@ -68,7 +67,7 @@ export function mountPortfolioPerformance(container, {
   let observations = [];
 
   container.innerHTML = `
-    <div class="card-topline"><span class="card-label">VALEUR TOTALE</span></div>
+    <div class="card-topline"><span class="card-label">DASHBOARD</span></div>
     <div class="hero-value" id="totalValue">—</div>
     <div class="performance-line">
       <span id="rangeGain" class="gain-pill">—</span><span id="rangePercent" class="gain-percent">—</span>
@@ -152,10 +151,17 @@ export function mountPortfolioPerformance(container, {
       const xx = xt(time), align = xx < pad.l + 20 ? 'start' : xx > w - pad.r - 20 ? 'end' : 'middle';
       return `<line x1="${xx}" x2="${xx}" y1="${h - pad.b}" y2="${h - pad.b + 4}" stroke="${cv('--line')}"/><text x="${xx}" y="${h - 4}" text-anchor="${align}" fill="${cv('--muted')}" font-size="10">${tickLabel(time, format)}</text>`;
     }).join('');
+    // Highest and lowest value of the period, with a dotted guide line.
+    let high = 0, low = 0;
+    points.forEach((point, i) => { if (point.value > points[high].value) high = i; if (point.value < points[low].value) low = i; });
+    const marks = high === low ? '' : [[high, 'var(--green-ink, #2f7a58)', 'Plus haut', true], [low, 'var(--red-ink, #c0453b)', 'Plus bas', false]].map(([i, color, name, above]) => {
+      const px = x(i), py = y(points[i].value), anchor = px > w - pad.r - 110 ? 'end' : px < pad.l + 110 ? 'start' : 'middle';
+      return `<line x1="${pad.l}" x2="${w - pad.r}" y1="${py}" y2="${py}" stroke="${color}" stroke-width="1" stroke-dasharray="2 4" opacity=".75"/><circle cx="${px}" cy="${py}" r="4" fill="${color}" stroke="${cv('--paper')}" stroke-width="2"/><text x="${px}" y="${above ? py - 9 : py + 17}" text-anchor="${anchor}" fill="${color}" font-size="11" font-weight="700"><tspan>${name}</tspan> ${euro.format(points[i].value)}</text>`;
+    }).join('');
     svg.innerHTML = `
       <defs><linearGradient id="portfolioChartArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eaa65b" stop-opacity=".24"/><stop offset="1" stop-color="#eaa65b" stop-opacity="0"/></linearGradient></defs>
       ${grid}<polygon points="${area}" fill="url(#portfolioChartArea)"/>
-      <polyline points="${path}" fill="none" stroke="#e89d4c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <polyline points="${path}" fill="none" stroke="#e89d4c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>${marks}
       <line id="hoverLine" visibility="hidden" y1="${pad.t}" y2="${h - pad.b}" stroke="#d59c59" stroke-dasharray="3 3"/>
       <circle id="hoverDot" visibility="hidden" r="4" fill="#e89d4c" stroke="${cv('--paper')}" stroke-width="2"/>
       ${dates}<rect id="chartHit" x="${pad.l}" y="${pad.t}" width="${w - pad.l - pad.r}" height="${h - pad.t - pad.b}" fill="transparent"/>`;

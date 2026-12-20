@@ -562,6 +562,23 @@ export const EN = {
 "Chaque courbe part de 0 % à sa première observation de la période.": "Each line starts at 0% at its first observation in the period.",
 "PORTEFEUILLE RÉEL": "REAL PORTFOLIO",
 "Comparaison en pourcentage de l’évolution des portefeuilles": "Percentage comparison of the portfolios' evolution",
+"Dashboard": "Dashboard",
+"DASHBOARD": "DASHBOARD",
+"Historique": "History",
+"PERFORMANCE": "PERFORMANCE",
+"Évolution de la performance": "Performance over time",
+"PERFORMANCE PAR PÉRIODE": "PERFORMANCE BY PERIOD",
+"Jours, mois et années": "Days, months and years",
+"Plus haut": "High",
+"Plus bas": "Low",
+"Aucun historique disponible sur cette période": "No history for this period",
+"Période de la performance": "Performance period",
+"Découpage de la performance": "Performance breakdown",
+"Performance par jour, mois ou année": "Performance per day, month or year",
+"Évolution de la performance en pourcentage": "Performance over time, in percent",
+"TOUT": "ALL",
+"1J": "1D",
+"7J": "7D",
 };
 
 const D = '(.+?)';

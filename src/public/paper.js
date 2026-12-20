@@ -1,11 +1,12 @@
 const cv = name => (window.cssVar ? window.cssVar(name) : '') || '#888';
-import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v137';
+import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v140';
+import { mountPerformanceCharts, drawLines } from '/perf-charts.js?v=20261220-v140';
 import { createPositionTable } from '/positions.js?v=20261203-v120';
 import { formatNativePrice } from '/quotes.js?v=20261202-shared-performance';
 import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=20261202-operation-history-v1';
 import { aggregate, compactEuro, mountAllocation } from '/allocation.js?v=20261203-v120';
 import { mountTabs } from '/tabs.js?v=20261203-v120';
-import { comparisonPeriods, comparisonSeriesForPeriod } from '/comparison.js?v=20261220-v136';
+import { comparisonPeriods, comparisonSeriesForPeriod } from '/comparison.js?v=20261220-v140';
 
 const $ = selector => document.querySelector(selector);
 const money = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { style:'currency', currency:'EUR', maximumFractionDigits:2 });
@@ -23,6 +24,7 @@ let selectedPosition;
 let positionMode;
 let positionEditCurrency = 'EUR';
 let selectedComparisonRange = '1d';
+let comparisonRedraw = null;
 let quoteLookupTimer;
 let quoteSequence = 0;
 let quoteController;
@@ -91,6 +93,10 @@ const virtualPerformance = $('#portfolioPerformance') ? mountPortfolioPerformanc
   resetId: 'resetPaperGraph',
   emptyMessage: 'Aucun historique virtuel disponible sur cette période'
 }) : null;
+
+const performanceCharts = $('#performanceCharts') ? mountPerformanceCharts($('#performanceCharts')) : null;
+// Comparison: performance lines of every selected portfolio are drawn by the main chart; bars per day / month / year below.
+const comparisonBars = $('#comparisonBars') ? mountPerformanceCharts($('#comparisonBars'), { showLine: false }) : null;
 
 const virtualTable = document.body.dataset.page==='virtual'?createPositionTable({
   table:$('#virtualPositionsTable'),body:$('#virtualPositions'),search:$('#virtualSearchInput'),groupButton:$('#virtualGroupToggle'),variationSelect:$('#virtualVariationSelect'),
@@ -195,6 +201,7 @@ function renderVirtual() {
     latentGain: total.gain,
     latentGainPercent: total.percent
   });
+  performanceCharts.update([{ name: currentBook()?.name || 'Virtuel', color: '#e89d4c', series: data.series }]);
   $('#paperGain').textContent=signed(data.gain);
   $('#paperGainPercent').textContent=pct(data.gainPercent);
   $('#paperGain').className=data.gain<0?'negative':'positive';
@@ -354,7 +361,16 @@ function renderComparison() {
   $('#comparisonStart').textContent=series.length?`${periodLabel} · Base au ${date(series[0].time)}. Chaque courbe part de 0 % à sa première observation de la période.${series.length===1?' Une seule observation disponible sur cette période.':''}`:data.series.length?`${periodLabel} · Aucun historique comparable sur cette période. Essayez une période plus longue.`:'La comparaison commencera dès que les portefeuilles auront une valeur positive.';
   $('#comparisonChart').setAttribute('aria-label',`Comparaison des portefeuilles en pourcentage sur la période ${periodLabel}`);
   $('#valuationWarning').hidden=!real.issues.length && !virtuals.some(v=>(v.positions||[]).some(p=>!p.quoteAvailable));
-  drawChart($('#comparisonChart'),series,lines.length>1?lines:[{key:'real',color:'#839ef6'}]);
+  // Same chart engine as the dashboards: real time axis (hours on 1J) and a tooltip listing every portfolio.
+  const svg=$('#comparisonChart');
+  if(!svg.nextElementSibling?.classList.contains('perf-tooltip')) svg.insertAdjacentHTML('afterend','<div class="chart-tooltip perf-tooltip" hidden></div>');
+  if(!svg.parentElement.classList.contains('perf-wrap')) { const wrap=document.createElement('div'); wrap.className='chart-wrap perf-wrap comparison-wrap'; svg.before(wrap); wrap.append(svg,svg.nextElementSibling); }
+  const comparisonLines=lines.map(line=>({...line,points:series.filter(point=>Number.isFinite(point[line.key])).map(point=>({time:point.time,value:point[line.key]}))}));
+  const redraw=()=>drawLines(svg,svg.nextElementSibling,comparisonLines);
+  redraw();
+  if(!svg.dataset.observed){svg.dataset.observed='1';new ResizeObserver(()=>comparisonRedraw?.()).observe(svg);}
+  comparisonRedraw=redraw;
+  comparisonBars.update([{name:'Réel',color:'#839ef6',series:real.series||[]},...virtuals.map(v=>({name:v.name,color:colorOf(v.key),series:v.series||[]}))]);
   $('#comparisonSummaries').replaceChildren();
   const summary=(positions,title)=>{const node=document.createElement('section');node.className='card performance-summary';$('#comparisonSummaries').append(node);renderPerformanceSummary(positions,node,title);};
   summary(real.assets,'PORTEFEUILLE RÉEL');
