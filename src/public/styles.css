@@ -168,3 +168,5 @@ table{min-width:1240px}th:nth-last-child(-n+7),td:nth-last-child(-n+7){text-alig
 .comparison-wrap{height:clamp(280px,48vh,520px)}.comparison-wrap svg.comparison-chart{height:100%!important;max-height:none!important;min-height:0!important;margin:0}
 .journal-asset{display:flex;align-items:center;gap:10px}.journal-asset strong{font-weight:600}.journal-icon{width:26px;height:26px;border-radius:8px;object-fit:contain;background:#fff;flex-shrink:0}
 td:has(>.journal-asset){text-align:left}.journal-asset{text-align:left}
+.envelope-tools{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:6px}
+.envelope-measure{position:static!important}

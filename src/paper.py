@@ -392,7 +392,7 @@ class PaperService:
             with self.connect() as db:
                 account = db.execute('SELECT * FROM paper_accounts WHERE user_id=?', (user_id,)).fetchone()
                 if not account:
-                    return {'account':None,'positions':[],'trades':[],'series':[]}
+                    return {'account':None,'positions':[],'trades':[],'series':[],'accountSeries':{}}
                 positions = [dict(r) for r in db.execute('SELECT * FROM paper_positions WHERE user_id=? ORDER BY group_name,identifier',(user_id,))]
                 imported = db.execute('SELECT filename FROM paper_imports WHERE user_id=?',(user_id,)).fetchone()
                 saved_quotes = {r['identifier']:dict(r) for r in db.execute('SELECT * FROM paper_quotes WHERE user_id=?',(user_id,))}
@@ -456,6 +456,10 @@ class PaperService:
                     p['variations'] = market_variations(market_cache.get(p['identifier']),p['shares'],p['quoteFx'],opened_at)
                     p['icon'] = '/icons/'+p['identifier']+'.png'
                 series = [{'time':r['recorded_at'],'value':r['value']} for r in db.execute('SELECT * FROM paper_snapshots WHERE user_id=? ORDER BY recorded_at',(user_id,))]
+                # Value of each envelope over time (positions only; virtual cash belongs to no envelope).
+                account_series = {}
+                for r in db.execute('SELECT a.group_name,a.recorded_at,SUM(a.value) AS value FROM paper_asset_snapshots a JOIN paper_snapshots s ON s.user_id=a.user_id AND s.recorded_at=a.recorded_at WHERE a.user_id=? GROUP BY a.group_name,a.recorded_at ORDER BY a.recorded_at',(user_id,)):
+                    account_series.setdefault(r['group_name'],[]).append({'time':r['recorded_at'],'value':r['value']})
                 trades = [dict(r) for r in db.execute('SELECT * FROM paper_trades WHERE user_id=? ORDER BY id DESC',(user_id,))]
             account = dict(account)
             if self.usd_rate and fetch and (account['cash_usd'] or refresh):
@@ -468,7 +472,7 @@ class PaperService:
                 except Exception:
                     pass
             value = account['cash']+account['cash_usd']*account['usd_rate']+sum(p['value'] for p in positions)
-            return {'account':account,'positions':positions,'trades':trades,'series':series,
+            return {'account':account,'positions':positions,'trades':trades,'series':series,'accountSeries':account_series,
                     'value':value,'gain':value-account['initial_cash'],
                     'gainPercent':(value/account['initial_cash']-1)*100 if account['initial_cash'] else None,
                     'sourceName':imported['filename'] if imported else None,'updatedAt':now,'quotesDue':quotes_due and not fetch}

@@ -58,3 +58,10 @@ period, performance period and D/M/Y, positions grouping / variation / sort (rea
 portfolio, compared portfolios and comparison period, TradingView instrument, period, volume, pre/post, trades and PRU
 options, news time. Stored server-side (table `view_state`), included in the database export; on import the saved
 virtual portfolio keys follow the new keys.
+
+## 1.5.1
+
+Dashboard (real and virtual): under "Performance par période", a chart "Par enveloppe" shows the value or the
+performance (%) of each envelope over 1J/7J/1M/3M/6M/YTD/Tout. Envelopes are toggled with chips and can be
+overlaid; envelopes, measure and period are kept in the view state. Real envelope histories only use complete
+snapshots (no false drop from an old partial one); virtual envelopes count positions only (cash has no envelope).

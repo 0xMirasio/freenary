@@ -911,7 +911,10 @@ def _build_portfolio(user_id, force=False):
         asset["dayChange"] = asset["variations"]["1d"]["amount"]
         asset["dayChangePercent"] = asset["variations"]["1d"]["percent"]
     account_series = {}
+    complete = {row["recorded_at"] for row in snapshots}  # timestamps where every asset was valued
     for row in asset_history:
+        if row["recorded_at"] not in complete:
+            continue
         group = row["asset_key"].rsplit("|", 1)[0]
         points = account_series.setdefault(group, {})
         points[row["recorded_at"]] = points.get(row["recorded_at"], 0) + row["value"]

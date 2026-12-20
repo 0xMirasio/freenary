@@ -244,3 +244,64 @@ export function mountPerformanceCharts(container, { markExtremes = true, initial
   container.querySelectorAll('svg').forEach(svg => observer.observe(svg));
   return { update(next) { lines = next || []; draw(); } };
 }
+
+/* ---------- value or performance per envelope, several envelopes on one chart ---------- */
+export const ENVELOPE_COLORS = ['#839ef6', '#e89d4c', '#3fb68b', '#c45ab3', '#d4b23a', '#4bb3c9', '#e0605e', '#8a7cf0', '#7f8c5a', '#b07a4f'];
+const euroFull = new Intl.NumberFormat(LOCALE_, { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+
+/** update(accountSeries) takes {envelope: [{time, value}]}. The chosen envelopes, measure and period are saved. */
+export function mountEnvelopeChart(container, { viewKey = `${page}.envelopes` } = {}) {
+  let range = getView(`${viewKey}.range`, '1m', PERIODS), measure = getView(`${viewKey}.measure`, 'value', ['value', 'performance']);
+  let chosen = getView(`${viewKey}.chosen`, null), groups = {};
+  const periodOptions = Object.fromEntries(Object.entries(PERIODS).map(([key, period]) => [key, period.label]));
+  container.innerHTML = `<article class="card perf-card envelope-card"><div class="card-heading"><div><p class="eyebrow">PAR ENVELOPPE</p><h2>Valorisation et performance</h2></div></div>
+    ${tabs(periodOptions, range, 'Période par enveloppe')}
+    <div class="envelope-tools"><div class="book-chips envelope-chips" role="group" aria-label="Enveloppes affichées"></div>
+      <div class="range-tabs perf-tabs envelope-measure" role="group" aria-label="Mesure"><button type="button" data-measure="value">Valeur</button><button type="button" data-measure="performance">Performance</button></div></div>
+    <div class="chart-wrap perf-wrap"><svg class="perf-line" role="img" aria-label="Évolution par enveloppe"></svg><div class="chart-tooltip perf-tooltip" hidden></div></div></article>`;
+  const card = container.querySelector('.envelope-card'), svg = card.querySelector('svg'), tooltip = card.querySelector('.perf-tooltip');
+  const names = () => Object.keys(groups).sort((a, b) => a.localeCompare(b));
+  const colorOf = name => ENVELOPE_COLORS[names().indexOf(name) % ENVELOPE_COLORS.length];
+  const active = () => names().filter(name => !chosen || chosen.includes(name));
+  function draw() {
+    card.querySelector('.envelope-chips').innerHTML = names().map(name => {
+      const on = active().includes(name);
+      return `<button type="button" class="book-chip${on ? ' active' : ''}" data-envelope="${escape(name)}" aria-pressed="${on}"><i class="legend-dot" style="background:${colorOf(name)}"></i>${escape(name)}</button>`;
+    }).join('') || '<span class="muted">Aucune enveloppe</span>';
+    for (const button of card.querySelectorAll('[data-measure]')) {
+      const on = button.dataset.measure === measure;
+      button.classList.toggle('active', on); button.setAttribute('aria-pressed', String(on));
+    }
+    const start = periodStart(range);
+    const lines = active().map(name => {
+      const series = groups[name] || [];
+      const points = measure === 'performance' ? performanceSeries(series, range)
+        : series.filter(point => point.time >= start && Number.isFinite(point.value));
+      return { name, color: colorOf(name), points };
+    });
+    drawLines(svg, tooltip, lines, measure === 'performance'
+      ? { markExtremes: lines.length === 1 }
+      : { unit: '€', format: value => euroFull.format(value), markExtremes: lines.length === 1 });
+  }
+  card.addEventListener('click', event => {
+    const chip = event.target.closest('[data-envelope]');
+    if (chip) {
+      const name = chip.dataset.envelope, current = active();
+      const next = current.includes(name) ? current.filter(item => item !== name) : [...current, name];
+      if (!next.length) return; // keep at least one envelope
+      chosen = next.length === names().length ? null : next; // null = every envelope, new ones included
+      setView(`${viewKey}.chosen`, chosen);
+      return draw();
+    }
+    const measureButton = event.target.closest('[data-measure]');
+    if (measureButton) { measure = measureButton.dataset.measure; setView(`${viewKey}.measure`, measure); return draw(); }
+    const period = event.target.closest('.perf-tabs button[data-key]');
+    if (period && period.dataset.key in PERIODS) {
+      range = period.dataset.key; setView(`${viewKey}.range`, range);
+      for (const item of period.parentElement.querySelectorAll('button')) { item.classList.toggle('active', item === period); item.setAttribute('aria-pressed', String(item === period)); }
+      draw();
+    }
+  });
+  new ResizeObserver(() => draw()).observe(svg);
+  return { update(next) { groups = Object.fromEntries(Object.entries(next || {}).filter(([, series]) => series?.length)); if (chosen && !chosen.some(name => name in groups)) chosen = null; draw(); } };
+}

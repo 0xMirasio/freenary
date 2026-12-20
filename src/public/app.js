@@ -1,5 +1,5 @@
 import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v150';
-import { mountPerformanceCharts } from '/perf-charts.js?v=20261220-v150';
+import { mountPerformanceCharts, mountEnvelopeChart } from '/perf-charts.js?v=20261220-v151';
 import { createPositionTable } from '/positions.js?v=20261220-v150';
 import { nativePriceOnlyMarkup } from '/quotes.js?v=20261202-shared-performance';
 import { renderPerformanceSummary } from '/stats.js?v=20261220-v141';
@@ -29,6 +29,7 @@ const allocations = {
 
 const performance = mountPortfolioPerformance($('#portfolioPerformance'));
 const performanceCharts = mountPerformanceCharts($('#performanceCharts'));
+const envelopeChart = mountEnvelopeChart($('#envelopeChart'));
 
 const positionsTable = createPositionTable({
   table:$('#positionsTable'),body:$('#assetRows'),search:$('#searchInput'),groupButton:$('#groupToggle'),variationSelect:$('#variationSelect'),
@@ -261,6 +262,7 @@ function render() {
   $('#resetGraphButton').disabled = false;
   performance.update(portfolio);
   performanceCharts.update([{ name: 'Réel', color: '#839ef6', series: portfolio.series || [] }]);
+  envelopeChart.update(portfolio.accountSeries || {});
   $('#updatedAt').textContent=new Date(portfolio.updatedAt).toLocaleTimeString((globalThis.LOCALE||'fr-FR'),{hour:'2-digit',minute:'2-digit'});
   $('#sourceName').textContent=`Source CSV · ${portfolio.sourceName}`;
   $('#showIssues').hidden=!portfolio.issues.length;

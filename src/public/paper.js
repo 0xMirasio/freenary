@@ -1,6 +1,6 @@
 const cv = name => (window.cssVar ? window.cssVar(name) : '') || '#888';
 import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v150';
-import { mountPerformanceCharts, drawLines } from '/perf-charts.js?v=20261220-v150';
+import { mountPerformanceCharts, mountEnvelopeChart, drawLines } from '/perf-charts.js?v=20261220-v151';
 import { createPositionTable } from '/positions.js?v=20261220-v150';
 import { formatNativePrice } from '/quotes.js?v=20261202-shared-performance';
 import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=20261220-v141';
@@ -99,6 +99,7 @@ const virtualPerformance = $('#portfolioPerformance') ? mountPortfolioPerformanc
 }) : null;
 
 const performanceCharts = $('#performanceCharts') ? mountPerformanceCharts($('#performanceCharts')) : null;
+const envelopeChart = $('#envelopeChart') ? mountEnvelopeChart($('#envelopeChart')) : null;
 // Comparison: performance lines of every selected portfolio are drawn by the main chart; bars per day / month / year below.
 const comparisonBars = $('#comparisonBars') ? mountPerformanceCharts($('#comparisonBars'), { showLine: false }) : null;
 
@@ -209,6 +210,7 @@ function renderVirtual() {
     latentGainPercent: total.percent
   });
   performanceCharts.update([{ name: currentBook()?.name || 'Virtuel', color: '#e89d4c', series: data.series }]);
+  envelopeChart.update(data.accountSeries || {});
   $('#paperGain').textContent=signed(data.gain);
   $('#paperGainPercent').textContent=pct(data.gainPercent);
   $('#paperGain').className=data.gain<0?'negative':'positive';
