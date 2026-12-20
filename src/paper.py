@@ -532,6 +532,10 @@ class PaperService:
                 deposit_list = envelopes.deposits(db, 'virtual', user_id)
                 envelope_names = envelopes.names(db, 'virtual', user_id)
                 envelope_cash = {name: envelopes.virtual_cash(db, user_id, name) for name in envelope_names}
+            if not deposit_list and account['initial_cash'] > 0 and envelope_names:
+                # Portfolios created before deposits were recorded (v1.5.2): their initial capital was the money put in.
+                default = envelopes.DEFAULT_VIRTUAL if envelopes.DEFAULT_VIRTUAL in envelope_names else envelope_names[0]
+                deposit_list = [{'time': account['created_at'], 'amount': account['initial_cash'], 'group': default}]
             rate = account['usd_rate'] or 1
             envelope_rows = [{'name':name,'cash':envelope_cash[name][0],'cashUsd':envelope_cash[name][1],
                               'value':sum(p['value'] for p in positions if p['group_name']==name)+envelope_cash[name][0]+envelope_cash[name][1]*rate,

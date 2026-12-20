@@ -3,7 +3,7 @@ import { mountPortfolioPerformance, adjustForDeposits } from '/portfolio-perform
 import { mountPerformanceCharts, mountEnvelopeChart, drawLines } from '/perf-charts.js?v=20261220-v155';
 import { createPositionTable } from '/positions.js?v=20261220-v150';
 import { formatNativePrice } from '/quotes.js?v=20261202-shared-performance';
-import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=20261220-v141';
+import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=20261220-v156';
 import { aggregate, compactEuro, mountAllocation } from '/allocation.js?v=20261203-v120';
 import { mountTabs } from '/tabs.js?v=20261220-v150';
 import { comparisonPeriods, comparisonSeriesForPeriod } from '/comparison.js?v=20261220-v140';
@@ -252,7 +252,7 @@ function renderVirtual() {
   $('#tradeHistory').innerHTML=operations.length?operations.map(t=>`<tr><td>${date(t.recorded_at)}</td><td><span class="trade-side ${t.side==='buy'?'buy':'sell'}">${t.side==='buy'?'Achat':t.side==='edit'?'Correction':'Vente'}</span></td><td>${journalAsset(t.identifier,t.name,t.group_name||'Virtuel')}</td><td>${number.format(t.shares)}</td><td>${journalPrice(t)}${t.side==='edit'?'<small class="table-note">Nouveau PRU</small>':''}</td><td>${t.currency==='USD'?dollars.format(t.shares*t.original_price)+'<small class="table-note">'+money.format(t.shares*t.price)+'</small>':money.format(t.shares*t.price)}${t.side==='edit'?'<small class="table-note">Coût corrigé, sans flux</small>':''}</td></tr>`).join(''):'<tr><td colspan="6" class="empty-paper">Vos opérations simulées et corrections apparaîtront ici.</td></tr>';
   const nav=$('#virtualTradePages');nav.innerHTML=pages>1?`<button type="button" data-page="${Math.max(1,historyPage-1)}" ${historyPage===1?'disabled':''}>←</button>${Array.from({length:pages},(_,i)=>i+1).filter(p=>p===1||p===pages||Math.abs(p-historyPage)<=1).map((p,i,a)=>`${i&&p-a[i-1]>1?'<span>…</span>':''}<button type="button" data-page="${p}" class="${p===historyPage?'active':''}" ${p===historyPage?'aria-current="page"':''}>${p}</button>`).join('')}<button type="button" data-page="${Math.min(pages,historyPage+1)}" ${historyPage===pages?'disabled':''}>→</button>`:'';
   nav.onclick=event=>{const button=event.target.closest('[data-page]');if(button&&!button.disabled){historyPage=Number(button.dataset.page);renderVirtual();}};
-  renderPerformanceSummary(data.positions,$('#performanceSummary'));
+  renderPerformanceSummary(data.positions,$('#performanceSummary'),'BILAN DES POSITIONS',{value:data.value,depositTotal:data.depositTotal||0,envelopes:data.envelopes||[]});
 
 }
 
@@ -421,9 +421,9 @@ function renderComparison() {
   comparisonRedraw=redraw;
   comparisonBars.update([{name:'Réel',color:'#839ef6',series:real.series||[],deposits:real.deposits||[]},...virtuals.map(v=>({name:v.name,color:colorOf(v.key),series:v.series||[],deposits:v.deposits||[]}))]);
   $('#comparisonSummaries').replaceChildren();
-  const summary=(positions,title)=>{const node=document.createElement('section');node.className='card performance-summary';$('#comparisonSummaries').append(node);renderPerformanceSummary(positions,node,title);};
-  summary(real.assets,'PORTEFEUILLE RÉEL');
-  for(const v of virtuals) summary(v.positions||[],v.name.toUpperCase());
+  const summary=(positions,title,book)=>{const node=document.createElement('section');node.className='card performance-summary';$('#comparisonSummaries').append(node);renderPerformanceSummary(positions,node,title,{value:book.value,depositTotal:book.depositTotal||0,envelopes:book.envelopes||[]});};
+  summary(real.assets,'PORTEFEUILLE RÉEL',real);
+  for(const v of virtuals) summary(v.positions||[],v.name.toUpperCase(),v);
 }
 
 async function load(refresh=false) {

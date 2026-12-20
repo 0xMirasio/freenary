@@ -2,7 +2,7 @@ import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-
 import { mountPerformanceCharts, mountEnvelopeChart } from '/perf-charts.js?v=20261220-v155';
 import { createPositionTable } from '/positions.js?v=20261220-v150';
 import { nativePriceOnlyMarkup } from '/quotes.js?v=20261202-shared-performance';
-import { renderPerformanceSummary } from '/stats.js?v=20261220-v141';
+import { renderPerformanceSummary } from '/stats.js?v=20261220-v156';
 import { aggregate, compactEuro, mountAllocation } from '/allocation.js?v=20261203-v120';
 import { mountTabs } from '/tabs.js?v=20261220-v150';
 const euro = new Intl.NumberFormat((globalThis.LOCALE||'fr-FR'), { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
@@ -324,7 +324,7 @@ function render() {
   allocations.group.update(aggregate(portfolio.assets,'group'),portfolio.value);
   allocations.sector.update(aggregate(portfolio.assets,'sector'),portfolio.value);
   allocations.asset.update(aggregate(portfolio.assets,'id',(id,asset)=>asset.isCash?asset.name:asset.name||id),portfolio.value);
-  renderAssets(); renderDividends(); renderDialog(); renderPerformanceSummary(portfolio.assets, $('#performanceSummary')); renderRealHistory();
+  renderAssets(); renderDividends(); renderDialog(); renderPerformanceSummary(portfolio.assets, $('#performanceSummary'), 'BILAN DES POSITIONS', { value: portfolio.value, depositTotal: portfolio.depositTotal || 0, envelopes: portfolio.envelopes || [] }); renderRealHistory();
   const live=portfolio.liveCount>0; $('#syncBadge').classList.toggle('offline',!live); $('#syncBadge').innerHTML=`<i></i> ${live?`${portfolio.liveCount}/${portfolio.trackedCount} cours en direct`:portfolio.assets.length?'Données CSV':'Portefeuille vide'}`;
 }
 

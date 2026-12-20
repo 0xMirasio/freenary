@@ -182,3 +182,4 @@ select.envelope-select{width:100%}
 /* v1.5.5: total gain with its latent / realised detail */
 .total-summary{flex-wrap:wrap}.gain-detail{font-size:11px;color:var(--muted);width:100%}.gain-detail b{font-weight:600}.gain-detail i{font-style:normal}
 .gain-detail .positive{color:var(--green-ink)}.gain-detail .negative{color:var(--red-ink)}
+.summary-total strong small{font-size:13px;font-weight:600;margin-left:4px}

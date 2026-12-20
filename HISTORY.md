@@ -107,3 +107,10 @@ recorded deposits only the latent gain is shown. "Gestion" shows the gain of eac
 Account thibault_poncetta (no bump): real history rebuilt from the Degiro, Fortuneo and Revolut exports back to
 03/02/2025 (daily values, 168 broker operations, 28 647 € of deposits incl. 2 361 € inferred for Fortuneo after its cash
 export stops on 18/09/2026); rebuilt deposits made after the 17:35 daily point are dated 17:30 that day.
+
+## 1.5.6
+
+"Plus / moins-value générale" (Bilan des positions, real and virtual, and the comparison) shows the realised gain and
+the total gain (value − deposits, % of deposits) next to the latent one, overall and per envelope (Latente,
+Performance, Réalisée, Totale). Virtual portfolios created before deposits were recorded count their initial capital
+as their deposit.
