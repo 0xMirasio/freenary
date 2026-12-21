@@ -24,7 +24,6 @@ from account import SCHEMA as ACCOUNT_SCHEMA, AccountService, migrate as migrate
 from news import SCHEMA as NEWS_SCHEMA, NewsService, migrate as migrate_news
 from paper import CASH_CURRENCIES, CASH_IDS, PAPER_SCHEMA, PaperService, compare_many, compare_series, identifier_value, positive_number, migrate_paper
 import backup
-import ai
 import envelopes
 from view_state import SCHEMA as VIEW_SCHEMA, ViewStateService
 from contextlib import closing
@@ -126,7 +125,6 @@ def init_state():
         db.executescript(NEWS_SCHEMA)
         db.executescript(ACCOUNT_SCHEMA)
         db.executescript(VIEW_SCHEMA)
-        db.executescript(ai.SCHEMA)
         db.executescript(envelopes.SCHEMA)
         envelopes.migrate(db, lambda uid: csv_groups((db.execute("SELECT csv_text FROM portfolios WHERE user_id=?", (uid,)).fetchone() or [""])[0]))
         migrate_account(db)
@@ -1167,7 +1165,6 @@ def usd_to_eur_rate():
 
 
 paper_service = PaperService(db_connect, paper_quote, usd_to_eur_rate)
-ai_service = ai.AiService(db_connect, paper_service.books)
 
 def trading_market(symbol, interval, updated_at):
     if interval == "1h":
@@ -1339,107 +1336,6 @@ def suggestions(user_id):
     return {"groups": clean(groups), "sectors": clean(sectors)}
 
 
-def ai_portfolio(auth):
-    """What an AI token may read: only the portfolios and the data ticked when the token was created."""
-    uid, granted = auth["user_id"], set(auth["scopes"]["data"])
-    day = lambda ms: datetime.fromtimestamp(ms / 1000).strftime("%Y-%m-%d")
-    stamp = lambda ms: datetime.fromtimestamp(ms / 1000).strftime("%Y-%m-%d %H:%M")
-    rnd = lambda value, digits=2: round(value, digits) if isinstance(value, (int, float)) and math.isfinite(value) else None
-    names = {item["id"]: item["name"] for item in ai_service.portfolios(uid)}
-    result = {"generatedAt": datetime.now().strftime("%Y-%m-%d %H:%M"), "currency": "EUR",
-              "granted": {"portfolios": auth["scopes"]["portfolios"], "data": auth["scopes"]["data"]}, "portfolios": []}
-    held = set()
-    for pid in auth["scopes"]["portfolios"]:
-        if pid == "real":
-            view = real_view(uid, False)
-            positions = [{"identifier": a["id"], "name": a["name"], "envelope": a["group"], "sector": a.get("sector"),
-                          "shares": a["shares"], "price": a.get("price"), "currency": a.get("currency"),
-                          "costPerShare": a.get("pruQuote"), "value": a.get("value"), "cost": a.get("cost"),
-                          "gain": a.get("totalReturn"), "gainPercent": a.get("totalReturnPercent"),
-                          "upcomingDividends": a.get("upcomingDividends") or []}
-                         for a in view["assets"] if not a.get("isCash")]
-            trades = [{"date": stamp(t["recorded_at"]), "side": t["side"], "identifier": t["identifier"], "name": t["name"],
-                       "envelope": t["group_name"], "shares": t["shares"], "price": t["original_price"], "currency": t["currency"],
-                       "amountEur": rnd(t["shares"] * t["price"])} for t in view.get("trades", [])]
-            envelope_rows = [{"name": e["name"], "value": e["value"], "cash": e["cash"], "deposits": e["deposits"]} for e in view["envelopes"]]
-            value, deposits, series = view["value"], view["deposits"], view["series"]
-        else:
-            data = enrich_virtual(virtual_portfolio(int(pid[1:])), uid)
-            positions = [{"identifier": p["identifier"], "name": p["name"], "envelope": p["group_name"], "sector": p.get("sector"),
-                          "shares": p["shares"], "price": p.get("quotePrice") or p["price"], "currency": p.get("quoteCurrency") or "EUR",
-                          "costPerShare": p.get("pruQuote"), "value": p["value"], "cost": p["cost"], "gain": p["gain"],
-                          "gainPercent": p["gainPercent"], "upcomingDividends": p.get("upcomingDividends") or []}
-                         for p in data["positions"]]
-            trades = [{"date": stamp(t["recorded_at"]), "side": t["side"], "identifier": t["identifier"], "envelope": t["group_name"],
-                       "shares": t["shares"], "price": t.get("original_price") or t["price"], "currency": t.get("currency") or "EUR",
-                       "amountEur": rnd(t["shares"] * t["price"])} for t in data.get("trades", [])]
-            envelope_rows = [{"name": e["name"], "value": e["value"], "cash": e.get("cash", 0), "deposits": e["deposits"]} for e in data.get("envelopes", [])]
-            value, deposits, series = data.get("value") or 0, data.get("deposits", []), data.get("series", [])
-        held |= {p["identifier"] for p in positions}
-        entry = {"id": pid, "name": names.get(pid, pid), "kind": "real" if pid == "real" else "virtual"}
-        deposit_total = sum(d["amount"] for d in deposits)
-        latent = sum(p["gain"] for p in positions if isinstance(p["gain"], (int, float)))
-        if "valuation" in granted:
-            entry["value"] = rnd(value)
-            entry["envelopes"] = [{"name": e["name"], "value": rnd(e["value"])} for e in envelope_rows]
-            entry["positions"] = []
-            for p in positions:
-                row = {**p, **{key: rnd(p[key]) for key in ("value", "cost", "gain", "gainPercent")}}
-                if "dividends" not in granted:
-                    row.pop("upcomingDividends", None)
-                entry["positions"].append(row)
-        elif "dividends" in granted:
-            entry["upcomingDividends"] = [{"identifier": p["identifier"], "name": p["name"], "events": p["upcomingDividends"]}
-                                          for p in positions if p["upcomingDividends"]]
-        if "deposits" in granted:
-            entry["depositTotal"] = rnd(deposit_total)
-            entry["deposits"] = [{"date": stamp(d["time"]), "envelope": d["group"], "amount": rnd(d["amount"])} for d in deposits]
-            entry["cashByEnvelope"] = {e["name"]: rnd(e["cash"]) for e in envelope_rows}
-            entry["depositsByEnvelope"] = {e["name"]: rnd(e["deposits"]) for e in envelope_rows}
-        if "gains" in granted:
-            known = deposit_total > 0
-            entry["gains"] = {"latent": rnd(latent), "total": rnd(value - deposit_total) if known else None,
-                              "realised": rnd(value - deposit_total - latent) if known else None,
-                              "totalPercentOfDeposits": rnd((value - deposit_total) / deposit_total * 100) if known else None}
-        if "history" in granted:
-            daily = {}
-            for point in series:
-                daily[day(point["time"])] = point  # the last observation of each day
-            points = list(daily.values())
-            entry["history"] = [[day(p["time"]), rnd(p["value"])] for p in points]
-            index = ai.time_weighted(points, deposits)
-
-            def change(start_ms, end_ms=None):
-                """Deposit-corrected performance (%) between two dates, from the last index at or before each."""
-                if not index:
-                    return None
-                before = lambda limit: ([v for t, v in index if t <= limit] or [index[0][1]])[-1]
-                end = before(end_ms) if end_ms else index[-1][1]
-                return rnd((end / before(start_ms) - 1) * 100)
-            now = datetime.now()
-            this_month = datetime(now.year, now.month, 1)
-            last_month = datetime(now.year - 1, 12, 1) if now.month == 1 else datetime(now.year, now.month - 1, 1)
-            ms = lambda moment: int(moment.timestamp() * 1000)
-            entry["performance"] = {"method": "time-weighted, corrected for deposits (%)",
-                                    "monthToDate": change(ms(this_month)),
-                                    "lastMonth": change(ms(last_month), ms(this_month) - 1),
-                                    "yearToDate": change(ms(datetime(now.year, 1, 1))),
-                                    "oneYear": change(ms(now) - 365 * 86_400_000),
-                                    "sinceStart": rnd((index[-1][1] / index[0][1] - 1) * 100) if index else None}
-        if "operations" in granted:
-            entry["operations"] = trades
-        result["portfolios"].append(entry)
-    if "news" in granted and held:
-        since = int(time.time()) - 45 * 86400
-        with db_connect() as db:
-            rows = db.execute(f"SELECT identifier,title,content,created_at,score,sentiment FROM news_articles WHERE user_id=? AND created_at>=? "
-                              f"AND identifier IN ({','.join('?' * len(held))}) ORDER BY created_at DESC LIMIT 200",
-                              (uid, since, *sorted(held))).fetchall()
-        result["news"] = [{"identifier": r["identifier"], "date": datetime.fromtimestamp(r["created_at"]).strftime("%Y-%m-%d"),
-                           "title": r["title"], "summary": r["content"][:1500], "score": r["score"], "sentiment": r["sentiment"]} for r in rows]
-    return result
-
-
 def comparison(user_id, requested, force=False):
     """Real portfolio against one or several virtual books; the first book by default."""
     books = paper_service.books(user_id)
@@ -1568,33 +1464,6 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(200, {"ok": True}, f"{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict")
         return self.send_json(404, {"error": "not_found"})
 
-    def ai_post(self, parsed):
-        if parsed.path == "/api/ai/reports":  # the AI publishes its review with its token
-            header = self.headers.get("Authorization", "")
-            auth = ai_service.authenticate(header[7:].strip() if header[:7].lower() == "bearer " else "")
-            if not auth:
-                return self.send_json(401, {"error": "invalid_token"})
-            return self.send_json(201, ai_service.publish(auth, self.json_body()))
-        user = self.require_user()
-        if not user:
-            return
-        data = self.json_body()
-        if not isinstance(data, dict):
-            raise ValueError("Données invalides.")
-        uid, action = user["id"], parsed.path.rsplit("/", 1)[-1]
-        if action == "tokens":
-            return self.send_json(200, ai_service.create_token(uid, data.get("name"), data.get("scopes")))
-        if action == "prompt":
-            return self.send_json(200, {"prompt": ai_service.prompt(uid, data.get("tokenId"), data.get("day"), data.get("time"),
-                                                                    data.get("aspects"), self.base_url(), data.get("lang") if isinstance(data.get("lang"), str) else "fr")})
-        if action in {"delete-token", "delete-report"}:
-            target = data.get("id")
-            if not isinstance(target, int) or isinstance(target, bool):
-                raise ValueError("Identifiant invalide.")
-            (ai_service.delete_token if action == "delete-token" else ai_service.delete_report)(uid, target)
-            return self.send_json(200, {"ok": True})
-        return self.send_json(404, {"error": "not_found"})
-
     def news_get(self, parsed):
         user = self.require_user()
         if not user:
@@ -1693,23 +1562,6 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {"error": str(error)})
             except Exception as error:
                 return self.send_json(500, {"error": str(error)})
-        if parsed.path == "/api/ai/portfolio":
-            header = self.headers.get("Authorization", "")
-            auth = ai_service.authenticate(header[7:].strip() if header[:7].lower() == "bearer " else "")
-            if not auth:
-                return self.send_json(401, {"error": "invalid_token"})
-            try:
-                return self.send_json(200, ai_portfolio(auth))
-            except Exception as error:
-                return self.send_json(500, {"error": str(error)})
-        if parsed.path in {"/api/ai/config", "/api/ai/reports"}:
-            user = self.require_user()
-            if not user:
-                return
-            query = parse_qs(parsed.query)
-            if parsed.path == "/api/ai/config":
-                return self.send_json(200, ai_service.config(user["id"], query.get("lang", ["fr"])[0]))
-            return self.send_json(200, ai_service.reports(user["id"], query.get("page", ["1"])[0]))
         if parsed.path == "/api/view-state":
             user = self.require_user()
             if not user:
@@ -1763,7 +1615,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(200, real_view(user["id"], force))
             except Exception as error:
                 return self.send_json(500, {"error": str(error)})
-        if parsed.path in {"/", "/index.html", "/trading.html", "/virtuel.html", "/comparaison.html", "/ia.html"} and not self.current_user():
+        if parsed.path in {"/", "/index.html", "/trading.html", "/virtuel.html", "/comparaison.html"} and not self.current_user():
             self.send_response(302)
             self.send_header("Location", "/auth.html")
             self.end_headers()
@@ -1777,8 +1629,6 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             if parsed.path.startswith("/api/news/"):
                 return self.news_post(parsed)
-            if parsed.path.startswith("/api/ai/"):
-                return self.ai_post(parsed)
             if parsed.path.startswith("/api/account/"):
                 return self.account_post(parsed)
             if parsed.path in {"/api/trading/preferences", "/api/trading/organization", "/api/trading/drawings", "/api/trading/measure"}:

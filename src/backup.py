@@ -10,7 +10,7 @@ import time
 
 FORMAT = "freenary-backup"
 VERSION = 1
-SKIPPED = {"users", "sessions", "news_tokens", "ai_tokens", "paper_books"}
+SKIPPED = {"users", "sessions", "news_tokens", "paper_books"}
 MAX_ROWS = 2_000_000
 
 
