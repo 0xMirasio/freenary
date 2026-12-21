@@ -606,6 +606,18 @@ export const EN = {
 "Versement": "Deposit",
 "Retrait": "Withdrawal",
 "Vos opérations, corrections et versements apparaîtront ici.": "Your operations, corrections and deposits will appear here.",
+"ISIN privé (non suivi)": "Private ISIN (not tracked)",
+"ISIN privés": "Private ISINs",
+"ISIN PRIVÉS": "PRIVATE ISINs",
+"Prix mis à jour à la main": "Prices updated by hand",
+"Nom du fonds": "Fund name",
+"Détenu": "Held",
+"Modifier le prix": "Change price",
+"Prix": "Price",
+"Mis à jour": "Updated",
+"aujourd’hui": "today",
+"ISIN privé": "Private ISIN",
+"Aucun ISIN privé. Cochez « ISIN privé » dans « Ajouter une opération » pour en créer un.": "No private ISIN. Tick “Private ISIN” in “Add an operation” to create one.",
 };
 
 const D = '(.+?)';

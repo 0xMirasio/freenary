@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import csv
 import calendar
+from collections import defaultdict
 import hashlib
 import hmac
 import http.cookiejar
@@ -25,6 +26,7 @@ from news import SCHEMA as NEWS_SCHEMA, NewsService, migrate as migrate_news
 from paper import CASH_CURRENCIES, CASH_IDS, PAPER_SCHEMA, PaperService, compare_many, compare_series, identifier_value, positive_number, migrate_paper
 import backup
 import envelopes
+import private_assets
 from view_state import SCHEMA as VIEW_SCHEMA, ViewStateService
 from contextlib import closing
 from trading import SCHEMA as TRADING_SCHEMA, TradingService
@@ -126,6 +128,7 @@ def init_state():
         db.executescript(ACCOUNT_SCHEMA)
         db.executescript(VIEW_SCHEMA)
         db.executescript(envelopes.SCHEMA)
+        db.executescript(private_assets.SCHEMA)
         envelopes.migrate(db, lambda uid: csv_groups((db.execute("SELECT csv_text FROM portfolios WHERE user_id=?", (uid,)).fetchone() or [""])[0]))
         migrate_account(db)
         migrate_news(db)
@@ -385,7 +388,14 @@ def resolve_asset(row):
 
 
 def fetch_asset_market(args):
-    row, index = args
+    row, index, *rest = args
+    private = (rest[0] if rest else {}).get(row["identifier"])
+    if private:
+        # A private ISIN is never looked up: its price is the one the user typed (EUR), its name the one he gave.
+        return {"row": row, "index": index, "private": True,
+                "resolved": {"symbol": "Privé", "name": private["name"], "sector": infer_sector(private["name"], row["sector"])},
+                "market": None, "fallback": private["price"], "fallbackCurrency": "EUR", "issue": None,
+                "futureDividend": None, "priceUpdatedAt": private["updated_at"]}
     resolved = resolve_asset(row)
     fallback, fallback_currency = parse_money(row["current_price"]) if row["current_price"] else (None, parse_money(row["pru"])[1])
     market, issue = None, None
@@ -554,7 +564,7 @@ def finish_asset(item, rates):
                 for event in upcoming]
     first_dividend = upcoming[0] if upcoming else None
     icon_domain = row["icon_domain"] or ICON_DOMAINS.get(row["identifier"], "")
-    icon_available = False if is_cash else ensure_icon(row["identifier"], resolved["symbol"], icon_domain, resolved["name"])
+    icon_available = False if is_cash or item.get("private") else ensure_icon(row["identifier"], resolved["symbol"], icon_domain, resolved["name"])
     return {
         "id": row["identifier"], "group": row["group"], "shares": shares,
         "assetKey": row["group"] + "|" + row["identifier"],
@@ -575,6 +585,7 @@ def finish_asset(item, rates):
         "upcomingDividends": upcoming,
         "dividends": [{"date": event["date"] * 1000, "amount": event["amount"]} for event in events],
         "isCash": is_cash, "live": bool(market), "issue": item["issue"],
+        "isPrivate": bool(item.get("private")), "priceUpdatedAt": item.get("priceUpdatedAt"),
     }
 
 
@@ -839,7 +850,26 @@ def set_real_cash(user_id, data):
                 CACHE.pop(str(source), None)
 
 
+def private_trade_data(user_id, data):
+    """An operation on a private ISIN: the user gives a name instead of an identifier. The ISIN is created on its first
+    operation with the price of that operation as its current price; the site never quotes it afterwards."""
+    if data.get("currency", "EUR") != "EUR":
+        raise ValueError("ISIN privé : prix en euros.")
+    name = private_assets.clean_name(data.get("name") or data.get("identifier"))
+    with db_connect() as db:
+        existing = private_assets.find_by_name(db, user_id, name)
+        if existing is None and data.get("side") != "buy":
+            raise ValueError(f"ISIN privé « {name} » introuvable : créez-le par un achat.")
+        price = positive_number(data.get("price"), "Prix unitaire", 1e9, allow_zero=True)
+        if existing is None and price <= 0:
+            raise ValueError("Prix unitaire invalide.")
+        identifier = existing or private_assets.ensure(db, user_id, name, price)
+    return {**data, "identifier": identifier, "name": name, "currency": "EUR"}
+
+
 def real_trade(user_id, data):
+    if data.get("private"):
+        data = private_trade_data(user_id, data)
     identifier = str(data.get("identifier") or "").strip().upper()
     if identifier in CASH_CURRENCIES or not identifier or len(identifier) > 40 or not all(c.isascii() and (c.isalnum() or c in ".^=-") for c in identifier):
         raise ValueError("Indiquez un ticker ou un ISIN valide.")
@@ -1071,7 +1101,9 @@ def _build_portfolio(user_id, force=False):
             return cached["value"]
     rows = [row for row in read_rows(source) if row["identifier"] in CASH_CURRENCIES or float(row["shares"].replace(",", ".")) != 0]
     with ThreadPoolExecutor(max_workers=min(10, max(1, len(rows)))) as pool:
-        market_items = list(pool.map(fetch_asset_market, [(row, index) for index, row in enumerate(rows)]))
+        with db_connect() as db:
+            private = private_assets.all_for(db, user_id)
+        market_items = list(pool.map(fetch_asset_market, [(row, index, private) for index, row in enumerate(rows)]))
     currencies = ["USD"]
     for item in market_items:
         meta = (item["market"] or {}).get("meta") or {}
@@ -1080,7 +1112,7 @@ def _build_portfolio(user_id, force=False):
     assets = [finish_asset(item, rates) for item in market_items]
     issues = [{"identifier": asset["id"], "name": asset["name"], "group": asset["group"], "missing": asset["issue"]}
               for asset in assets if asset["issue"]]
-    securities = [asset for asset in assets if not asset["isCash"]]
+    securities = [asset for asset in assets if not asset["isCash"] and not asset["isPrivate"]]  # the tracked ones
     total_value = sum(asset["value"] for asset in assets if asset["value"] is not None)
     recorded_at = int(time.time() * 1000)
     with db_connect() as db:
@@ -1406,6 +1438,58 @@ def suggestions(user_id):
     return {"groups": clean(groups), "sectors": clean(sectors)}
 
 
+def private_overview(user_id):
+    """The user's private ISINs with where they are held (real lines, virtual lines)."""
+    held_real = defaultdict(int)
+    source = source_for(user_id)
+    if source is not None:
+        try:
+            for row in parse_csv_text(source.read_text(encoding="utf-8-sig"))[0]:
+                if private_assets.is_private(row["identifier"]) and float(row["shares"].replace(",", ".") or 0) > 0:
+                    held_real[row["identifier"]] += 1
+        except (OSError, ValueError):
+            pass
+    held_virtual = defaultdict(int)
+    with db_connect() as db:
+        assets = private_assets.all_for(db, user_id)
+        for key in [r[0] for r in db.execute("SELECT key FROM paper_books WHERE user_id=?", (user_id,))]:
+            for identifier, count in db.execute("SELECT identifier,COUNT(*) FROM paper_positions WHERE user_id=? AND shares>0 GROUP BY identifier", (key,)):
+                if private_assets.is_private(identifier):
+                    held_virtual[identifier] += count
+    return {"assets": sorted(({"identifier": identifier, "name": asset["name"], "price": asset["price"], "updatedAt": asset["updated_at"],
+                               "realLines": held_real[identifier], "virtualLines": held_virtual[identifier]}
+                              for identifier, asset in assets.items()), key=lambda item: item["name"].casefold())}
+
+
+def change_private_price(user_id, data):
+    identifier = str(data.get("identifier") or "")
+    price = positive_number(data.get("price"), "Prix", 1e9)
+    with db_connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        private_assets.set_price(db, user_id, identifier, price)
+    # Revalue everything that holds it now, so the history records the new price at once.
+    forget_portfolio_cache(user_id)
+    try:
+        build_portfolio(user_id, True)
+    except Exception:
+        pass
+    for book in paper_service.books(user_id):
+        paper_service.portfolio(book["key"], False, fetch=False)
+    return private_overview(user_id)
+
+
+def delete_private(user_id, data):
+    identifier = str(data.get("identifier") or "")
+    item = next((a for a in private_overview(user_id)["assets"] if a["identifier"] == identifier), None)
+    if item is None:
+        raise ValueError("ISIN privé introuvable.")
+    if item["realLines"] or item["virtualLines"]:
+        raise ValueError("Cet ISIN privé est encore détenu : vendez la position d’abord.")
+    with db_connect() as db:
+        private_assets.delete(db, user_id, identifier)
+    return private_overview(user_id)
+
+
 def comparison(user_id, requested, force=False):
     """Real portfolio against one or several virtual books; the first book by default."""
     books = paper_service.books(user_id)
@@ -1645,6 +1729,11 @@ class Handler(SimpleHTTPRequestHandler):
             if not user:
                 return
             return self.send_json(200, {"state": view_state.state(user["id"])})
+        if parsed.path == "/api/private":
+            user = self.require_user()
+            if not user:
+                return
+            return self.send_json(200, private_overview(user["id"]))
         if parsed.path == "/api/suggestions":
             user = self.require_user()
             if not user:
@@ -1745,6 +1834,15 @@ class Handler(SimpleHTTPRequestHandler):
                 else:
                     real_envelope(user["id"], data)
                 return self.send_json(200, real_view(user["id"], True))
+            if parsed.path in {"/api/private/price", "/api/private/delete"}:
+                user = self.require_user()
+                if not user:
+                    return
+                data = self.json_body()
+                if not isinstance(data, dict):
+                    raise ValueError("Données invalides.")
+                action = change_private_price if parsed.path.endswith("/price") else delete_private
+                return self.send_json(200, action(user["id"], data))
             if parsed.path in {"/api/virtual/deposit", "/api/virtual/envelope"}:
                 user = self.require_user()
                 if not user:
@@ -1823,6 +1921,8 @@ class Handler(SimpleHTTPRequestHandler):
                 if parsed.path == "/api/virtual/create":
                     paper_service.create(paper_service.resolve(user["id"]), data.get("initialCash"))
                 else:
+                    if data.get("private"):
+                        data = private_trade_data(user["id"], data)
                     paper_service.trade(paper_service.resolve(user["id"], data.get("portfolio")), data)
                 return self.send_json(200, {"ok": True})
             if parsed.path == "/api/view-state":

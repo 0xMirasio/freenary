@@ -456,11 +456,13 @@ class PaperService:
                 for r in db.execute('SELECT * FROM paper_market_history WHERE user_id=?',(user_id,)):
                     try:market_cache[r['identifier']]=json.loads(r['history_json'])
                     except (ValueError,TypeError):pass
+                # Private ISINs (never quoted) of the user owning this book: their price is the one typed by hand.
+                private = {r['identifier']:dict(r) for r in db.execute('SELECT identifier,name,price,updated_at FROM private_assets WHERE user_id=(SELECT user_id FROM paper_books WHERE key=?)',(user_id,))}
                 basis_trades = {}
                 for trade in db.execute('SELECT * FROM paper_trades WHERE user_id=? ORDER BY id',(user_id,)):
                     basis_trades.setdefault((trade['identifier'],trade['group_name']),[]).append(trade)
             now = int(time.time()*1000)
-            due = [p for p in positions if refresh or now-p['quoted_at'] > 30*60*1000 or p['identifier'] not in saved_quotes or p['identifier'] not in market_cache]
+            due = [p for p in positions if p['identifier'] not in private and (refresh or now-p['quoted_at'] > 30*60*1000 or p['identifier'] not in saved_quotes or p['identifier'] not in market_cache)]
             quotes_due = bool(due)
             if not fetch:
                 due = []
@@ -472,9 +474,18 @@ class PaperService:
             with ThreadPoolExecutor(max_workers=min(6,max(1,len(due)))) as pool:
                 quotes = dict(pool.map(one,due))
             with self.connect() as db:
+                repriced = False
                 for p in positions:
                     quote = quotes.get(p['identifier'])
-                    if quote:
+                    if p['identifier'] in private:
+                        # Price typed by hand (EUR): no quote, no market history.
+                        manual = private[p['identifier']]
+                        if abs(p['price']-manual['price'])>1e-12 or p['quoted_at']!=manual['updated_at']:
+                            db.execute('UPDATE paper_positions SET price=?,quoted_at=? WHERE user_id=? AND identifier=?',(manual['price'],manual['updated_at'],user_id,p['identifier']))
+                            repriced = True
+                        p.update(price=manual['price'],quoted_at=manual['updated_at'])
+                        saved_quotes[p['identifier']] = {'currency':'EUR','fx_rate':1.0,'symbol':'Privé'}
+                    elif quote:
                         p.update(price=quote['priceEur'],quoted_at=now)
                         db.execute('UPDATE paper_positions SET price=?,quoted_at=? WHERE user_id=? AND identifier=?',
                                    (p['price'],now,user_id,p['identifier']))
@@ -493,7 +504,8 @@ class PaperService:
                     p['quoteFx'] = native['fx_rate'] if native else None
                     p['quotePrice'] = p['price']/native['fx_rate'] if native and native['fx_rate']>0 else None
                     p['quoteSymbol'] = native['symbol'] if native else None
-                    p['quoteAvailable'] = bool(p['quoted_at']) and (p['identifier'] not in quotes or quote is not None)
+                    p['quoteAvailable'] = bool(p['quoted_at']) and (p['identifier'] in private or p['identifier'] not in quotes or quote is not None)
+                    p['isPrivate'] = p['identifier'] in private
                     p['value'] = p['shares']*p['price']
                     p['gain'] = p['value']-p['cost']
                     p['gainPercent'] = p['gain']/p['cost']*100 if p['cost'] else 0
@@ -504,7 +516,7 @@ class PaperService:
                     p['pruQuoteConverted'] = basis is None and currency!='EUR'
                     p['pruQuote'] = basis if basis is not None else p['pru']/(p['quoteFx'] or 1)
                     p['group'] = p['group_name']
-                if any(quotes.values()):
+                if any(quotes.values()) or repriced:
                     self.snapshot(db,user_id)
                 for p in positions:
                     key = (p['identifier'],p['group_name'])

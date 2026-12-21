@@ -1,7 +1,8 @@
 const cv = name => (window.cssVar ? window.cssVar(name) : '') || '#888';
+import { mountPrivateToggle, mountPrivateTab } from '/private-assets.js?v=20261221-v159';
 import { mountPortfolioPerformance, adjustForDeposits } from '/portfolio-performance.js?v=20261220-v155';
 import { mountPerformanceCharts, mountEnvelopeChart, drawLines } from '/perf-charts.js?v=20261220-v155';
-import { createPositionTable } from '/positions.js?v=20261220-v150';
+import { createPositionTable } from '/positions.js?v=20261221-v159';
 import { formatNativePrice } from '/quotes.js?v=20261202-shared-performance';
 import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=20261220-v156';
 import { aggregate, compactEuro, mountAllocation } from '/allocation.js?v=20261203-v120';
@@ -28,6 +29,7 @@ let positionMode;
 let positionEditCurrency = 'EUR';
 let selectedComparisonRange = getView('comparison.range', '1d', comparisonPeriods);
 let comparisonRedraw = null;
+let privateToggle = null, privateTab = null;
 let quoteLookupTimer;
 let quoteSequence = 0;
 let quoteController;
@@ -560,11 +562,16 @@ if($('#bookCreateForm')) {
     action(button,()=>bookAction('/api/virtual/portfolios/delete',{portfolio:key,confirmed:true},`Portefeuille « ${target.name} » supprimé.`));
   });
   $('#tradeForm').addEventListener('submit',event=>{event.preventDefault();const form=event.currentTarget;action($('#tradeSubmit'),async()=>{
-    await api('/api/virtual/trade',{identifier:form.elements.identifier.value,group:form.elements.group.value,sector:form.elements.sector.value,side:form.elements.side.value,shares:form.elements.shares.value,price:form.elements.price.value,currency:form.elements.currency.value,fxRate:form.elements.fxRate.value,name:quoteName});
-    await load(); loadSavedOptions(); form.elements.shares.value=''; updateTradePreview(); message('Opération simulée enregistrée.');
+    const isPrivate=privateToggle.isPrivate();
+    await api('/api/virtual/trade',{private:isPrivate,identifier:form.elements.identifier.value,group:form.elements.group.value,sector:form.elements.sector.value,side:form.elements.side.value,shares:form.elements.shares.value,price:form.elements.price.value,currency:form.elements.currency.value,fxRate:form.elements.fxRate.value,name:isPrivate?form.elements.identifier.value:quoteName});
+    await load(); loadSavedOptions(); if(isPrivate)privateTab.refresh(); form.elements.shares.value=''; updateTradePreview(); message('Opération simulée enregistrée.');
   });});
   $('#quoteButton').addEventListener('click',event=>action(event.currentTarget,()=>lookupTrackerQuote(true)));
+  // Private ISINs: a name instead of an ISIN, never quoted, priced by hand in the "ISIN privés" tab.
+  privateToggle=mountPrivateToggle({form:$('#tradeForm'),label:$('#tradeIdentifierLabel'),quoteButton:$('#quoteButton'),status:$('#quoteStatus'),onChange:()=>{clearTimeout(quoteLookupTimer);quoteSequence++;quoteName='';$('#tradeForm').elements.price.value='';$('#tradeForm').elements.fxRate.value='';updateTradePreview();}});
+  privateTab=mountPrivateTab({rows:'#privateRows',onChange:()=>load(),onLoaded:assets=>privateToggle.setNames(assets.map(asset=>asset.name)),message});
   $('#tradeForm').elements.identifier.addEventListener('input',()=>{
+    if(privateToggle.isPrivate())return;
     clearTimeout(quoteLookupTimer);quoteSequence++;quoteName='';if(quoteController)quoteController.abort();
     $('#tradeForm').elements.price.value='';$('#tradeForm').elements.fxRate.value='';updateTradePreview();
     $('#quoteStatus').textContent='';
@@ -601,7 +608,7 @@ async function boot() {
     const {user}=await api('/api/auth/me');
     $('#accountButton').textContent=user.name.split(/\s+/).map(s=>s[0]).join('').slice(0,2).toUpperCase();
     await load();
-    if(document.body.dataset.page==='virtual') loadSavedOptions();
+    if(document.body.dataset.page==='virtual') { loadSavedOptions(); privateTab?.refresh().catch(()=>{}); }
   } catch(error) { message(error.message,true); }
 }
 boot();

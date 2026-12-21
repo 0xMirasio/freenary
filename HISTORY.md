@@ -128,3 +128,14 @@ quote was refreshed, so many tickers (NVDA, NBIS… in US_Datacenter_b100K) show
 portfolio is shown (one retry per 6 h), and more sources are tried: the stock-logo service by symbol, then without the
 exchange suffix (ASML.AS → ASML), then the favicon of the issuer's site deduced from the name (iShares, Amundi, VanEck,
 JPMorgan, Anthropic, SpaceX…).
+
+## 1.5.9
+
+Private ISINs: instruments the site does not track (employee savings funds, unlisted holdings). In "Ajouter une
+opération" (real and virtual) a "ISIN privé (non suivi)" switch replaces the ISIN by a free name: nothing is looked up
+(no quote, no logo, no market history, euros only) and the first operation's price becomes its price. The site gives it
+an identifier `PRIV-<NAME>` shared by the real and the virtual portfolios of the user. A new "ISIN privés" tab (next to
+"Gestion", real and virtual) lists them with their price, last update (red after 30 days), where they are held, and lets
+the user change the price (the portfolios are revalued at once and the history records it) or delete the unused ones.
+Private ISINs are left out of TradingView, of the tracked quotes count and of the news; they are part of the profile
+backup (table `private_assets`).

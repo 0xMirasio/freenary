@@ -179,6 +179,8 @@ class TradingService:
                 identifier = identifier_value(identifier)
             except ValueError:
                 return
+            if identifier.startswith("PRIV-"):
+                return  # a private ISIN has no market data
             item = instruments.setdefault(identifier, {"identifier": identifier, "sources": [], "name": None})
             if source not in item["sources"]:
                 item["sources"].append(source)
