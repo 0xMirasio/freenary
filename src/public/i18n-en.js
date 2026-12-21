@@ -603,6 +603,9 @@ export const EN = {
 "Texte %": "% labels",
 "PAR ENVELOPPE": "BY ENVELOPE",
 "Valorisation et performance": "Value and performance",
+"Versement": "Deposit",
+"Retrait": "Withdrawal",
+"Vos opérations, corrections et versements apparaîtront ici.": "Your operations, corrections and deposits will appear here.",
 };
 
 const D = '(.+?)';

@@ -170,11 +170,18 @@ function renderPages(nav,total,current,setPage) {
 }
 function tradePrice(t){return t.currency==='USD'?`${dollars.format(t.original_price)}<small class="table-note">${operationEuros.format(t.price)} · 1 USD = ${operationNumber.format(t.fx_rate)} EUR</small>`:operationEuros.format(t.price);}
 function renderRealHistory() {
-  const trades=portfolio.trades||[];
+  // Operations and deposits in one journal, most recent first.
+  const deposits=(portfolio.deposits||[]).map(item=>({deposit:true,recorded_at:item.time,amount:item.amount,group_name:item.group}));
+  const trades=[...(portfolio.trades||[]),...deposits].sort((a,b)=>b.recorded_at-a.recorded_at);
   realHistoryPage=Math.min(realHistoryPage,Math.max(1,Math.ceil(trades.length/pageSize)));
   const items=trades.slice((realHistoryPage-1)*pageSize,realHistoryPage*pageSize);
   const labels={buy:'Achat',sell:'Vente',edit:'Correction'};
+  const when=time=>new Date(time).toLocaleString((globalThis.LOCALE||'fr-FR'),{dateStyle:'short',timeStyle:'short'});
   $('#realTradeHistory').innerHTML=items.map(trade=>{
+    if(trade.deposit) return `<tr class="journal-deposit"><td>${when(trade.recorded_at)}</td>
+      <td><span class="trade-side ${trade.amount>=0?'deposit':'withdrawal'}">${trade.amount>=0?'Versement':'Retrait'}</span></td>
+      <td><div class="journal-asset"><span class="journal-icon deposit-icon">€</span><div><strong>${escapeHtml(trade.group_name)}</strong></div></div></td>
+      <td>—</td><td>—</td><td class="${trade.amount>=0?'positive':'negative'}">${trade.amount>=0?'+':'−'}${envelopeEuro.format(Math.abs(trade.amount))}</td></tr>`;
     const amount=operationEuros.format(trade.shares*trade.price);
     const total=trade.side==='edit'?'—':trade.currency==='USD'
       ?dollars.format(trade.shares*trade.original_price)+`<small class="table-note">${amount}</small>`:amount;
@@ -183,7 +190,7 @@ function renderRealHistory() {
       <td><div class="journal-asset"><img class="journal-icon" src="/icons/${encodeURIComponent(trade.identifier)}.png" alt="" onerror="this.remove()"><div><strong>${escapeHtml(trade.name||trade.identifier)}</strong><small class="table-note">${trade.name?escapeHtml(trade.identifier)+' · ':''}${escapeHtml(trade.group_name)}</small></div></div></td>
       <td>${operationNumber.format(trade.shares)}</td><td>${tradePrice(trade)}${trade.side==='edit'?'<small class="table-note">Nouveau PRU</small>':''}</td>
       <td>${total}</td></tr>`;
-  }).join('') || '<tr><td colspan="6" class="empty-paper">Vos opérations et corrections apparaîtront ici.</td></tr>';
+  }).join('') || '<tr><td colspan="6" class="empty-paper">Vos opérations, corrections et versements apparaîtront ici.</td></tr>';
   renderPages($('#realTradePages'),trades.length,realHistoryPage,page=>{
     realHistoryPage=page;
     renderRealHistory();

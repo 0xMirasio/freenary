@@ -114,3 +114,8 @@ export stops on 18/09/2026); rebuilt deposits made after the 17:35 daily point a
 the total gain (value − deposits, % of deposits) next to the latent one, overall and per envelope (Latente,
 Performance, Réalisée, Totale). Virtual portfolios created before deposits were recorded count their initial capital
 as their deposit.
+
+## 1.5.7
+
+"Historique" (real and virtual) lists deposits and withdrawals in the journal, by date among the operations, with
+their envelope and amount.

@@ -183,3 +183,6 @@ select.envelope-select{width:100%}
 .total-summary{flex-wrap:wrap}.gain-detail{font-size:11px;color:var(--muted);width:100%}.gain-detail b{font-weight:600}.gain-detail i{font-style:normal}
 .gain-detail .positive{color:var(--green-ink)}.gain-detail .negative{color:var(--red-ink)}
 .summary-total strong small{font-size:13px;font-weight:600;margin-left:4px}
+/* Deposits in the journal (v1.5.7) */
+.trade-side.deposit{color:#2f6fe4;background:rgba(47,111,228,.12)}.trade-side.withdrawal{color:var(--red-ink);background:var(--red-bg)}
+.deposit-icon{display:inline-flex;align-items:center;justify-content:center;font-weight:700;color:#2f6fe4;background:rgba(47,111,228,.12)}
