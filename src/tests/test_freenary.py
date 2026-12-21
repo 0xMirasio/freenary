@@ -100,9 +100,11 @@ class FreenaryTests(unittest.TestCase):
         self.assertTrue(any("doivent être renseignés ensemble" in error for error in errors))
 
     def test_icon_is_downloaded_automatically(self):
-        with tempfile.TemporaryDirectory() as directory, patch.object(server, "PUBLIC", Path(directory)), patch.object(server, "urlopen", return_value=Response()):
+        # Downloaded logos go to the persistent state folder, not to the (ephemeral) public one.
+        with tempfile.TemporaryDirectory() as directory, patch.object(server, "PUBLIC", Path(directory) / "public"), \
+                patch.object(server, "STATE", Path(directory) / "state"), patch.object(server, "urlopen", return_value=Response()):
             self.assertTrue(server.ensure_icon("US0378331005", "AAPL", "apple.com"))
-            self.assertTrue((Path(directory) / "icons" / "US0378331005.png").exists())
+            self.assertTrue((Path(directory) / "state" / "icons" / "US0378331005.png").exists())
 
     def test_saved_portfolio_is_restored_from_database(self):
         csv_text = "ISIN;groups_name;total_share;PRU;LEI\nLIQUIDITY_EURO;CTO;200;NONE;NONE\n"

@@ -423,14 +423,49 @@ def fx_rates(currencies):
     return rates
 
 
-def ensure_icon(identifier, symbol, domain):
-    target = PUBLIC / "icons" / f"{identifier}.png"
-    if target.exists():
+# Company logos. Downloaded files live in state/icons (a persistent volume: files written inside the container
+# are lost at every deploy); the few shipped with the image stay in public/icons as a fallback.
+ISSUER_DOMAINS = (
+    ("amundi", "amundi.com"), ("lyxor", "amundi.com"), ("ishares", "ishares.com"), ("vaneck", "vaneck.com"),
+    ("bnpp", "bnpparibas.com"), ("bnp paribas", "bnpparibas.com"), ("jpmorgan", "jpmorgan.com"), ("yieldmax", "yieldmaxetfs.com"),
+    ("he-ym", "yieldmaxetfs.com"), ("xtrackers", "dws.com"), ("spdr", "ssga.com"), ("wisdomtree", "wisdomtree.eu"),
+    ("invesco", "invesco.com"), ("vanguard", "vanguard.com"), ("anthropic", "anthropic.com"), ("openai", "openai.com"),
+    ("space exploration", "spacex.com"), ("spacex", "spacex.com"), ("21shares", "21shares.com"), ("coinshares", "coinshares.com"),
+)
+ICON_RETRY_SECONDS = 6 * 3600
+ICON_ATTEMPTS = {}
+
+
+def icons_dir():
+    return STATE / "icons"
+
+
+def icon_file(identifier):
+    """The saved logo of an identifier, if any (downloaded one first, then the one shipped with the image)."""
+    for folder in (icons_dir(), PUBLIC / "icons"):
+        target = folder / f"{identifier}.png"
+        if target.exists():
+            return target
+    return None
+
+
+def issuer_domain(name):
+    lowered = str(name or "").lower()
+    return next((domain for keyword, domain in ISSUER_DOMAINS if keyword in lowered), "")
+
+
+def ensure_icon(identifier, symbol, domain, name=None):
+    """Find and keep the logo of an identifier. Sources, in order: the stock-logo service by symbol, then by the
+    ticker without its exchange suffix (ASML.AS → ASML), then the favicon of the company or fund issuer's site."""
+    if icon_file(identifier):
         return True
-    (PUBLIC / "icons").mkdir(parents=True, exist_ok=True)
+    target = icons_dir() / f"{identifier}.png"
     urls = []
     if symbol and symbol not in {"—", "EUR"}:
-        urls.append("https://financialmodelingprep.com/image-stock/" + quote(symbol, safe="") + ".png")
+        base = symbol.split(".")[0]
+        for candidate in dict.fromkeys([symbol, base]):
+            urls.append("https://financialmodelingprep.com/image-stock/" + quote(candidate, safe="") + ".png")
+    domain = domain or issuer_domain(name)
     if domain:
         urls.append("https://www.google.com/s2/favicons?domain_url=https%3A%2F%2Fwww." + quote(domain) + "&sz=128")
     for url in urls:
@@ -439,11 +474,43 @@ def ensure_icon(identifier, symbol, domain):
             with urlopen(request, timeout=8) as response:
                 data = response.read()
             if len(data) >= 100:
+                target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(data)
                 return True
         except Exception:
             continue
     return False
+
+
+def fetch_missing_icons(items):
+    """items: [(identifier, symbol, name)]. Looks up every logo not saved yet, one retry per ICON_RETRY_SECONDS."""
+    found = 0
+    for identifier, symbol, name in items:
+        if not identifier or icon_file(identifier):
+            continue
+        now = time.time()
+        if now - ICON_ATTEMPTS.get(identifier, 0) < ICON_RETRY_SECONDS:
+            continue
+        ICON_ATTEMPTS[identifier] = now
+        found += bool(ensure_icon(identifier, symbol, ICON_DOMAINS.get(identifier, ""), name))
+    return found
+
+
+def virtual_icon_items():
+    """Every virtual position of every user, with the symbol of its last quote."""
+    with db_connect() as connection:
+        rows = connection.execute(
+            "SELECT DISTINCT p.identifier,q.symbol,p.name FROM paper_positions p "
+            "LEFT JOIN paper_quotes q ON q.user_id=p.user_id AND q.identifier=p.identifier").fetchall()
+    return [(row["identifier"], row["symbol"] or row["identifier"], row["name"]) for row in rows]
+
+
+def backfill_icons():
+    """At startup: fetch the logos of the virtual positions that have none (the real ones follow their quotes)."""
+    try:
+        fetch_missing_icons(virtual_icon_items())
+    except Exception:
+        pass
 
 
 def cost_basis_eur(row, pru, currency, rates):
@@ -487,7 +554,7 @@ def finish_asset(item, rates):
                 for event in upcoming]
     first_dividend = upcoming[0] if upcoming else None
     icon_domain = row["icon_domain"] or ICON_DOMAINS.get(row["identifier"], "")
-    icon_available = False if is_cash else ensure_icon(row["identifier"], resolved["symbol"], icon_domain)
+    icon_available = False if is_cash else ensure_icon(row["identifier"], resolved["symbol"], icon_domain, resolved["name"])
     return {
         "id": row["identifier"], "group": row["group"], "shares": shares,
         "assetKey": row["group"] + "|" + row["identifier"],
@@ -957,6 +1024,9 @@ def virtual_portfolio(key, force=False):
     data = paper_service.portfolio(key, False, fetch=False)
     if data.get("quotesDue"):
         refresh_in_background(("virtual", key), lambda: paper_service.portfolio(key, False))
+    items = [(p["identifier"], p.get("quoteSymbol") or p["identifier"], p.get("name")) for p in data.get("positions", [])]
+    if any(identifier and not icon_file(identifier) for identifier, _, _ in items):
+        refresh_in_background(("icons", key), lambda: fetch_missing_icons(items))  # a logo missing: look it up now
     return data
 
 
@@ -1094,7 +1164,7 @@ def paper_quote(identifier):
             rate = positive_number(fx.get("regularMarketPrice"), "Taux de change")
             if currency == "GBp":
                 rate *= .01
-        ensure_icon(identifier,symbol,ICON_DOMAINS.get(identifier,''))
+        ensure_icon(identifier,symbol,ICON_DOMAINS.get(identifier,''),resolved["name"])
         return {"identifier": symbol, "name": resolved["name"], "priceEur": price*rate, "originalPrice": price, "fxRate": rate,
                 "currency": currency, "quotedAt": meta.get("regularMarketTime"),"marketHistory":pack_market_history(market)}
     except Exception:
@@ -1381,6 +1451,14 @@ class Handler(SimpleHTTPRequestHandler):
         if self.command in ("GET", "HEAD") and (path.endswith(".html") or path == "/"):
             self.send_header("Cache-Control", "no-cache")
         super().end_headers()
+
+    def translate_path(self, path):
+        clean = urlparse(path).path
+        if clean.startswith("/icons/") and "/" not in clean[7:] and ".." not in clean:
+            saved = icons_dir() / clean[7:]
+            if saved.is_file():
+                return str(saved)
+        return super().translate_path(path)
 
     def log_message(self, fmt, *args):
         print(f"[{datetime.now(timezone.utc).isoformat(timespec='seconds')}] {fmt % args}")
@@ -1839,6 +1917,7 @@ class Handler(SimpleHTTPRequestHandler):
 if __name__ == "__main__":
     init_state()
     threading.Thread(target=trading_service.run, name="trading-refresh", daemon=True).start()
+    threading.Thread(target=backfill_icons, name="icon-backfill", daemon=True).start()
     server = ThreadingHTTPServer(("", PORT), Handler)
     print(f"Freenary is running at http://localhost:{PORT}")
     try:

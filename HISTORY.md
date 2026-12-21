@@ -119,3 +119,12 @@ as their deposit.
 
 "Historique" (real and virtual) lists deposits and withdrawals in the journal, by date among the operations, with
 their envelope and amount.
+
+## 1.5.8
+
+Logos. Downloaded logos were written inside the container and lost at every deploy; they were only fetched again when a
+quote was refreshed, so many tickers (NVDA, NBIS… in US_Datacenter_b100K) showed no logo. They are now kept in
+`state/icons` (a persistent volume), the missing ones are looked up in the background at startup and whenever a virtual
+portfolio is shown (one retry per 6 h), and more sources are tried: the stock-logo service by symbol, then without the
+exchange suffix (ASML.AS → ASML), then the favicon of the issuer's site deduced from the name (iShares, Amundi, VanEck,
+JPMorgan, Anthropic, SpaceX…).
