@@ -163,3 +163,8 @@ hit (LQQ3.L, a 3x product quoted in pence, which had inflated the portfolio by a
 operations and graph points; an older line keeps its journal and past history. "Performance par action" is a centred
 square map with logos and company names instead of tickers or fund codes. The TradingView details of a virtual
 operation name its virtual portfolio.
+
+## 1.6.3
+
+On a computer (not on touch screens), the graph under the mouse gets a soft translucent blue halo (dashboard,
+comparison, allocation and TradingView charts).

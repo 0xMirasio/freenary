@@ -221,3 +221,12 @@ table:has(#privateRows) th:first-child,#privateRows td:first-child{text-align:le
   .dashboard-grid .perf-card .perf-wrap svg{position:absolute;inset:0}
   .dashboard-grid #holdingsTreemap .card{grid-column:1/-1}
 }
+/* v1.6.3: a soft blue halo around the graph under the mouse (computers only, not touch screens) */
+@media (hover:hover) and (pointer:fine){
+  .performance-card,.perf-card,.comparison-chart-card,.allocation-card{transition:box-shadow .25s ease,border-color .25s ease,transform .25s ease}
+  .performance-card:hover,.perf-card:hover,.comparison-chart-card:hover,.allocation-card:hover{
+    border-color:rgba(96,156,255,.55);
+    box-shadow:0 0 0 1px rgba(96,156,255,.28),0 0 0 6px rgba(72,135,255,.08),0 14px 44px rgba(56,118,255,.22);
+    transform:translateY(-1px)}
+}
+@media (prefers-reduced-motion:reduce){.performance-card,.perf-card,.comparison-chart-card,.allocation-card{transition:none;transform:none!important}}

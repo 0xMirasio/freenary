@@ -262,3 +262,8 @@
 .trade-popup[hidden]{display:none}.trade-popup strong{font-size:13px;margin-bottom:2px}
 .trade-popup div{display:flex;justify-content:space-between;gap:16px}.trade-popup span{color:var(--muted)}.trade-popup b{font-weight:650;text-align:right}
 .market-trade-hover{cursor:pointer}
+/* v1.6.3: blue halo around the chart under the mouse (computers only) */
+@media (hover:hover) and (pointer:fine){
+  .market-chart{transition:box-shadow .25s ease;border-radius:10px}
+  .market-chart:hover{box-shadow:0 0 0 1px rgba(96,156,255,.35),0 0 0 6px rgba(72,135,255,.08),0 14px 44px rgba(56,118,255,.2)}
+}
