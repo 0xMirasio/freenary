@@ -625,6 +625,10 @@ export const EN = {
 "Plus-value totale": "Total gain",
 "Plus-value réalisée": "Realised gain",
 "Performance depuis le début": "Performance since the start",
+"Taille de l’interface": "Interface size",
+"Petit": "Small",
+"Moyen": "Medium",
+"Grand": "Large",
 };
 
 const D = '(.+?)';

@@ -16,7 +16,7 @@ const ICONS = {
   globe: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.7 3.9 5.7 3.9 9s-1.3 6.3-3.9 9c-2.6-2.7-3.9-5.7-3.9-9S9.400 5.700 12 3z"/></svg>'
 };
 
-const VERSION = '1.6.7';
+const VERSION = '1.7.0';
 const $ = (selector, root = document) => root.querySelector(selector);
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -221,6 +221,25 @@ function profileDialog() {
   dialog.showModal();
 }
 
+/* ---------- interface size ---------- */
+const HUD_SIZES = [['small', 'Petit'], ['medium', 'Moyen'], ['large', 'Grand']];
+function hudControl() {
+  const index = () => Math.max(0, HUD_SIZES.findIndex(([size]) => size === window.hudSize()));
+  const slider = el('input', { type: 'range', min: 0, max: HUD_SIZES.length - 1, step: 1, 'aria-label': 'Taille de l’interface' });
+  slider.value = index();
+  const labels = HUD_SIZES.map(([size, label]) => el('button', { type: 'button', onclick: () => choose(size) }, label));
+  const paint = () => labels.forEach((label, i) => label.setAttribute('aria-pressed', String(i === index())));
+  function choose(size) {
+    window.applyHud(size);
+    slider.value = index(); paint();
+    window.dispatchEvent(new Event('resize'));
+  }
+  // Applied on release: rescaling while dragging would move the slider under the pointer.
+  slider.addEventListener('change', () => choose(HUD_SIZES[Number(slider.value)][0]));
+  paint();
+  return el('div', { class: 'hud-control' }, el('span', {}, 'Taille de l’interface'), slider, el('div', { class: 'hud-labels' }, ...labels));
+}
+
 /* ---------- account popover ---------- */
 let avatar, accountPopover;
 function initials(user) {
@@ -238,7 +257,8 @@ function renderAccount() {
     el('a', { class: 'menu-item', href: '/api/portfolio/export', download: 'assets.csv', onclick: () => closePopovers() }, '⇩ Exporter CSV'),
     el('a', { class: 'menu-item', href: '/api/account/export', download: '', onclick: () => closePopovers() }, '⇩ Exporter la base'),
     el('hr'),
-    el('button', { type: 'button', class: 'menu-item', onclick: async () => { try { await api('/api/auth/logout', {}); } finally { location.replace('/auth.html'); } } }, 'Se déconnecter'));
+    el('button', { type: 'button', class: 'menu-item', onclick: async () => { try { await api('/api/auth/logout', {}); } finally { location.replace('/auth.html'); } } }, 'Se déconnecter'),
+    el('hr'), hudControl());
 }
 
 /* ---------- sync indicator: a small arrow that spins while the server refreshes data ---------- */

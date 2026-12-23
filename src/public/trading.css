@@ -1,7 +1,7 @@
 .trading-page {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  height: 100dvh;
+  height: calc(100dvh / var(--hud,1));
   min-height: 360px;
 }
 .trading-page main {
@@ -14,7 +14,7 @@
 }
 .market-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(372px, 28vw, 480px);
+  grid-template-columns: minmax(0, 1fr) clamp(372px, calc(28vw / var(--hud,1)), 480px);
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;
   gap: 6px;
@@ -162,7 +162,7 @@
 .watch-instrument span { min-width: 0; }
 .watch-instrument strong, .watch-instrument small {
   display: block;
-  max-width: clamp(54px, 7vw, 103px);
+  max-width: clamp(54px, calc(7vw / var(--hud,1)), 103px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -180,7 +180,7 @@
   .trading-page main { display: block; }
   .market-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; }
   .market-chart {
-    min-height: calc(100dvh - 115px);
+    min-height: calc(calc(100dvh / var(--hud,1)) - 115px);
     grid-template-rows: auto auto minmax(280px, 1fr) auto;
   }
   .watch-scroll { max-height: 310px; }
@@ -193,7 +193,7 @@
   .market-quote strong { font-size: 16px; }
   .market-footer { flex-wrap:wrap; }
   .watch-table th:first-child { min-width: 91px; }
-  .watch-instrument strong, .watch-instrument small { max-width: min(94px, 20vw); }
+  .watch-instrument strong, .watch-instrument small { max-width: min(94px, calc(20vw / var(--hud,1))); }
 }
 .watch-table tbody tr.market-selected { background: var(--s2); }
 .watch-table tbody tr { cursor: pointer; }
@@ -229,7 +229,7 @@
 .watch-table .watch-strong-gain *, .watch-table .watch-strong-loss * { color: inherit; }
 .watch-table .watch-strong-gain .market-up, .watch-table .watch-strong-loss .market-down { font-weight: 750; }
 .watch-table tbody tr.market-selected > td:first-child { box-shadow: inset 3px 0 #297557; }
-.watch-instrument strong, .watch-instrument small { max-width: clamp(42px, 6vw, 105px); }
+.watch-instrument strong, .watch-instrument small { max-width: clamp(42px, calc(6vw / var(--hud,1)), 105px); }
 .watch-folder-row td { background: var(--s2); }
 .watch-folder-line { display: flex; align-items: center; justify-content: space-between; gap: 4px; white-space: normal; }
 .watch-folder-toggle, .watch-folder-menu summary, .watch-folder-menu button { cursor: pointer; }
@@ -267,3 +267,5 @@
   .market-chart{transition:box-shadow .25s ease;border-radius:10px}
   .market-chart:hover{box-shadow:0 0 0 1px rgba(96,156,255,.35),0 0 0 6px rgba(72,135,255,.08),0 14px 44px rgba(56,118,255,.2)}
 }
+/* The price chart keeps its own scale: its pointer maths expects unzoomed pixels. */
+#marketCanvas { zoom: calc(1 / var(--hud, 1)); }

@@ -194,3 +194,10 @@ Envelope view (click on an envelope in "Mes investissements"): deposits are no l
 du suivi" (value minus first recorded value, +1217 % on a PEA funded step by step) is replaced by deposits, total gain
 (value minus deposits), latent and realised gain, and the deposit-corrected performance. The chart draws the deposits
 as a dashed line.
+
+## 1.7.0
+
+Interface size: a "Petit / Moyen / Grand" slider in the account menu scales the whole interface (kept per device; the
+price chart keeps its own scale so the crosshair stays under the pointer). "Mes investissements" is much more compact:
+rows of 45 px instead of about 80 (the share count, already in its own column, is no longer repeated under the name) and
+a shorter page header.
