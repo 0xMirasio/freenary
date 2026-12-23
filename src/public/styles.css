@@ -264,3 +264,9 @@ table:has(#privateRows) th:first-child,#privateRows td:first-child{text-align:le
   :is(#assetRows,#virtualPositions,#realTradeHistory,#tradeHistory,#envelopeRows,#privateRows) tr:not(.group-row):not(.empty-row):hover td:first-child{box-shadow:inset 1px 0 0 rgba(96,156,255,.55),inset 0 1px 0 rgba(96,156,255,.55),inset 0 -1px 0 rgba(96,156,255,.55);border-radius:10px 0 0 10px}
   :is(#assetRows,#virtualPositions,#realTradeHistory,#tradeHistory,#envelopeRows,#privateRows) tr:not(.group-row):not(.empty-row):hover td:last-child{box-shadow:inset -1px 0 0 rgba(96,156,255,.55),inset 0 1px 0 rgba(96,156,255,.55),inset 0 -1px 0 rgba(96,156,255,.55);border-radius:0 10px 10px 0}
 }
+/* v1.6.6: the performance map card hugs its square */
+.dashboard-grid #holdingsTreemap .card,#holdingsTreemap .treemap-card{justify-self:center;width:min(100%,620px);margin-inline:auto;padding:14px 12px 12px}
+#holdingsTreemap .treemap{width:100%;margin-top:8px}
+#holdingsTreemap .card-heading,#holdingsTreemap .treemap-tools{padding-left:4px}
+#holdingsTreemap .perf-tabs{top:12px;right:12px}
+@media(max-width:700px){#holdingsTreemap .treemap-card{padding:72px 10px 10px}#holdingsTreemap .perf-tabs{left:10px;right:10px}}

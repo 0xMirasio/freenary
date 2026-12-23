@@ -183,3 +183,7 @@ only (NVIDIA bought this week no longer shows the 3-month price drop).
 for private ISINs, the save button at the bottom right. "Dividendes à venir": a ring chart of each holding's share of
 the 12-month dividends, and logos in the list. The blue hover halo also highlights the line under the mouse in "Mes
 investissements", "Historique", the envelopes of "Gestion" and "ISIN privés" (computers only).
+
+## 1.6.6
+
+The "Performance par action" card is sized to its square map (no more wide empty sides).
