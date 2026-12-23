@@ -1614,6 +1614,12 @@ def import_backup(user_id, data):
     return result
 
 
+# The site's icon lives in data/; these are the addresses browsers and iOS ask for.
+SITE_ICONS = {"/logo.svg": "logo.svg", "/apple-touch-icon.png": "apple-touch-icon.png",
+              "/apple-touch-icon-precomposed.png": "apple-touch-icon.png", "/icon-512.png": "icon-512.png",
+              "/favicon.ico": "favicon.png"}
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(PUBLIC), **kwargs)
@@ -1627,6 +1633,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def translate_path(self, path):
         clean = urlparse(path).path
+        if clean in SITE_ICONS:
+            return str(DATA / SITE_ICONS[clean])
         if clean.startswith("/icons/") and "/" not in clean[7:] and ".." not in clean:
             saved = icons_dir() / clean[7:]
             if saved.is_file():
