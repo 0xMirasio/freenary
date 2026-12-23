@@ -1,4 +1,4 @@
-import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v155';
+import { mountPortfolioPerformance, adjustForDeposits, depositSteps, DEPOSIT_COLOR } from '/portfolio-performance.js?v=20261220-v155';
 import { mountPerformanceCharts, mountEnvelopeChart } from '/perf-charts.js?v=20261223-v160';
 import { mountTreemap } from '/treemap.js?v=20261223-v164';
 import { createPositionTable } from '/positions.js?v=20261221-v159';
@@ -308,17 +308,26 @@ function renderDialog() {
   $$('#dialogGroups [data-account]').forEach(button=>button.addEventListener('click',()=>openAccount(button.dataset.account)));
 }
 
-function accountChart(series) {
+function accountChart(series,deposits) {
   if(series.length<2)return '<div class="account-chart-empty">Le suivi de ce compte commence avec la valeur actuelle.</div>';
-  const w=720,h=180,p=10,values=series.map(point=>point.value),min=Math.min(...values),max=Math.max(...values),spread=max-min||Math.max(max*.02,1),x=i=>p+i/(series.length-1)*(w-p*2),y=v=>p+(max+spread*.1-v)/(spread*1.2)*(h-p*2),points=series.map((point,i)=>`${x(i)},${y(point.value)}`).join(' ');
-  return `<svg class="account-chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="Historique du compte"><polyline points="${points}" fill="none" stroke="#e89d4c" stroke-width="3" vector-effect="non-scaling-stroke"/></svg>`;
+  // Value over time, and the money put in as a dashed blue line: the gap between them is the gain.
+  const w=720,h=180,p=10,t0=series[0].time,t1=series.at(-1).time,steps=depositSteps(deposits,t0,t1);
+  const values=[...series,...steps].map(point=>point.value),min=Math.min(...values),max=Math.max(...values),spread=max-min||Math.max(max*.02,1);
+  const x=time=>p+(t1>t0?(time-t0)/(t1-t0):.5)*(w-p*2),y=v=>p+(max+spread*.1-v)/(spread*1.2)*(h-p*2),line=points=>points.map(point=>`${x(point.time)},${y(point.value)}`).join(' ');
+  return `<svg class="account-chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="Historique du compte"><polyline points="${line(series)}" fill="none" stroke="#e89d4c" stroke-width="3" vector-effect="non-scaling-stroke"/>${steps.length?`<polyline points="${line(steps)}" fill="none" stroke="${DEPOSIT_COLOR}" stroke-width="2" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"/>`:''}</svg>`;
 }
 
 function openAccount(name) {
-  const assets=portfolio.assets.filter(asset=>asset.group===name),total=assets.reduce((sum,a)=>sum+(Number.isFinite(a.value)?a.value:0),0),series=(portfolio.accountSeries&&portfolio.accountSeries[name])||[],first=series.length?series[0].value:null,change=Number.isFinite(first)?total-first:null,changePct=first?change/first*100:0;
-  const groupCost=assets.reduce((sum,a)=>sum+(Number.isFinite(a.cost)?a.cost:0),0),latentGain=total-groupCost,latentPercent=groupCost?latentGain/groupCost*100:0;
+  const assets=portfolio.assets.filter(asset=>asset.group===name),total=assets.reduce((sum,a)=>sum+(Number.isFinite(a.value)?a.value:0),0),series=(portfolio.accountSeries&&portfolio.accountSeries[name])||[];
+  const held=assets.filter(a=>!a.isCash),groupCost=held.reduce((sum,a)=>sum+(Number.isFinite(a.cost)?a.cost:0),0),latentGain=held.reduce((sum,a)=>sum+(Number.isFinite(a.totalReturn)?a.totalReturn:0),0),latentPercent=groupCost?latentGain/groupCost*100:0;
+  // Deposits are not gains: total gain = value − deposits, realised = total − latent, and a deposit-corrected %.
+  const deposits=(portfolio.deposits||[]).filter(item=>item.group===name),deposited=deposits.reduce((sum,item)=>sum+item.amount,0),known=deposited>0;
+  const totalGain=known?total-deposited:null,realized=known?totalGain-latentGain:null;
+  const index=adjustForDeposits(series,deposits),performance=index.length>1&&index[0].value?(index.at(-1).value/index[0].value-1)*100:null;
+  const tone=value=>value===null?'':value<0?'negative':'positive';
+  const kpi=(label,value,figure,note='')=>`<div><span>${label}</span><strong class="${tone(value)}">${figure}${note?` <small>${note}</small>`:''}</strong></div>`;
   $('#dialogEyebrow').textContent='COMPTE';$('#dialogTitle').textContent=name;$('#dialogSubtitle').textContent=`${assets.length} actif${assets.length>1?'s':''} dans cette enveloppe`;
-  $('#dialogGroups').innerHTML=`<section class="account-dashboard"><div class="account-kpis"><div><span>Valeur du compte</span><strong>${euro.format(total)}</strong></div><div><span>Plus-value latente</span><strong class="${latentGain<0?'negative':'positive'}">${signedEuro(latentGain)} <small>${pct(latentPercent)}</small></strong></div><div><span>Depuis le début du suivi</span><strong class="${change<0?'negative':'positive'}">${signedEuro(change)} <small>${pct(changePct)}</small></strong></div></div>${accountChart(series)}<div class="account-assets"><h3>Positions</h3>${assets.map(a=>`<div class="dialog-asset"><div class="asset-cell">${assetIcon(a)}<div><div class="asset-name">${escapeHtml(a.name)}</div><div class="asset-id">${escapeHtml(a.symbol)} · ${escapeHtml(a.id)}</div></div></div><span class="dialog-metric"><small>Parts</small><strong>${decimal.format(a.shares)}</strong></span><span class="dialog-metric"><small>PRU</small>${a.isCash?'—':nativePriceOnlyMarkup(a.pruQuote,a.pruQuoteCurrency)}</span><span class="dialog-metric"><small>Valeur</small><strong>${money(a.value)}</strong></span><span class="dialog-metric ${Number.isFinite(a.totalReturn)?a.totalReturn<0?'negative':'positive':'unavailable'}"><small>Perf. totale</small><strong>${pct(a.totalReturnPercent)}</strong></span><span class="dialog-metric ${Number.isFinite(a.totalReturn)?a.totalReturn<0?'negative':'positive':'unavailable'}"><small>Gain total</small><strong>${signedEuro(a.totalReturn)}</strong></span></div>`).join('')}</div></section>`;
+  $('#dialogGroups').innerHTML=`<section class="account-dashboard"><div class="account-kpis account-gains">${kpi('Valeur du compte',null,euro.format(total))}${kpi('Versements',null,known?euro.format(deposited):'—')}${kpi('Plus-value totale',totalGain,known?signedEuro(totalGain):'—',known?pct(totalGain/deposited*100):'')}${kpi('Plus-value latente',latentGain,signedEuro(latentGain),pct(latentPercent))}${kpi('Plus-value réalisée',realized,known?signedEuro(realized):'—')}${kpi('Performance depuis le début',performance,performance===null?'—':pct(performance))}</div>${accountChart(series,deposits)}<div class="account-assets"><h3>Positions</h3>${assets.map(a=>`<div class="dialog-asset"><div class="asset-cell">${assetIcon(a)}<div><div class="asset-name">${escapeHtml(a.name)}</div><div class="asset-id">${escapeHtml(a.symbol)} · ${escapeHtml(a.id)}</div></div></div><span class="dialog-metric"><small>Parts</small><strong>${decimal.format(a.shares)}</strong></span><span class="dialog-metric"><small>PRU</small>${a.isCash?'—':nativePriceOnlyMarkup(a.pruQuote,a.pruQuoteCurrency)}</span><span class="dialog-metric"><small>Valeur</small><strong>${money(a.value)}</strong></span><span class="dialog-metric ${Number.isFinite(a.totalReturn)?a.totalReturn<0?'negative':'positive':'unavailable'}"><small>Perf. totale</small><strong>${pct(a.totalReturnPercent)}</strong></span><span class="dialog-metric ${Number.isFinite(a.totalReturn)?a.totalReturn<0?'negative':'positive':'unavailable'}"><small>Gain total</small><strong>${signedEuro(a.totalReturn)}</strong></span></div>`).join('')}</div></section>`;
   if(!$('#groupDialog').open)$('#groupDialog').showModal();
 }
 

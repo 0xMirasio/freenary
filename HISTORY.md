@@ -187,3 +187,10 @@ investissements", "Historique", the envelopes of "Gestion" and "ISIN privés" (c
 ## 1.6.6
 
 The "Performance par action" card is sized to its square map (no more wide empty sides).
+
+## 1.6.7
+
+Envelope view (click on an envelope in "Mes investissements"): deposits are no longer counted as gains. "Depuis le début
+du suivi" (value minus first recorded value, +1217 % on a PEA funded step by step) is replaced by deposits, total gain
+(value minus deposits), latent and realised gain, and the deposit-corrected performance. The chart draws the deposits
+as a dashed line.

@@ -622,6 +622,9 @@ export const EN = {
 "Ligne supprimée": "Line deleted",
 "Ligne supprimée.": "Line deleted.",
 "Portefeuille": "Portfolio",
+"Plus-value totale": "Total gain",
+"Plus-value réalisée": "Realised gain",
+"Performance depuis le début": "Performance since the start",
 };
 
 const D = '(.+?)';

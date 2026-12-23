@@ -270,3 +270,6 @@ table:has(#privateRows) th:first-child,#privateRows td:first-child{text-align:le
 #holdingsTreemap .card-heading,#holdingsTreemap .treemap-tools{padding-left:4px}
 #holdingsTreemap .perf-tabs{top:12px;right:12px}
 @media(max-width:700px){#holdingsTreemap .treemap-card{padding:72px 10px 10px}#holdingsTreemap .perf-tabs{left:10px;right:10px}}
+/* v1.6.7: envelope view, deposits apart from gains */
+@media(min-width:651px){.account-kpis.account-gains{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 14px}}
+.account-gains>div{display:flex;flex-direction:column;gap:4px;min-width:0}.account-gains strong{font-size:21px}
