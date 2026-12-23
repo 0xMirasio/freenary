@@ -18,7 +18,9 @@
   };
   window.applyHud = function (size) {
     try { if (size) localStorage.setItem('freenary.hud', size); } catch (error) { /* storage unavailable */ }
-    var scale = scales[size || window.hudSize()];
+    // Phones have their own layout (mobile.css) at their natural scale.
+    var phone = window.matchMedia && window.matchMedia('(pointer: coarse) and (max-width: 600px), (pointer: coarse) and (max-height: 500px)').matches;
+    var scale = phone ? 1 : scales[size || window.hudSize()];
     root.style.setProperty('--hud', scale);
     root.style.zoom = scale;
   };

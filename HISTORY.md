@@ -201,3 +201,10 @@ Interface size: a "Petit / Moyen / Grand" slider in the account menu scales the 
 price chart keeps its own scale so the crosshair stays under the pointer). "Mes investissements" is much more compact:
 rows of 45 px instead of about 80 (the share count, already in its own column, is no longer repeated under the name) and
 a shorter page header.
+
+## 1.7.1
+
+Phone version (the computer site is unchanged: it only applies to touch screens of phone size). Navigation in a bottom
+bar, safe areas for the notch and the home bar, tables shown as cards, dialogs as bottom sheets, 16 px fields so iOS does
+not zoom on them, a tall price chart on TradingView, portrait and landscape layouts, and the version next to the logo.
+Checked in Chromium at 320 to 430 px wide and in landscape, with simulated safe areas; not on a real iPhone.

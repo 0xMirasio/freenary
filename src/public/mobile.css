@@ -1,0 +1,156 @@
+/* Phone version (v1.7.1). Loaded by every page but applied only to touch screens of phone size, so the desktop
+   site is never affected. Safe areas are read through variables so that they can be checked without an iPhone. */
+@media (pointer: coarse) and (max-width: 600px), (pointer: coarse) and (max-height: 500px) {
+  :root { --sat: env(safe-area-inset-top, 0px); --sar: env(safe-area-inset-right, 0px); --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px);
+    --gutter: 12px; --bar: 56px; --head: 52px; }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  html, body { overflow-x: clip; }
+  body { padding-bottom: calc(var(--bar) + var(--sab)); -webkit-tap-highlight-color: transparent; }
+  a, button, summary, label { touch-action: manipulation; }
+
+  /* header: brand and tools; the main navigation becomes the bottom bar */
+  body .topbar { position: sticky; top: 0; z-index: 40; height: auto; min-height: 0; flex-wrap: nowrap; gap: 8px;
+    padding: calc(var(--sat) + 8px) calc(var(--gutter) + var(--sar)) 8px calc(var(--gutter) + var(--sal));
+    background: var(--paper); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  body .topbar .brand { gap: 8px; font-size: 18px; min-width: 0; flex: none; }
+  body .topbar .brand-mark { flex: none; }
+  body .topbar .brand > span:last-child { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  body .topbar .brand-version { display: inline-block; flex: none; margin: 0; font-size: 10px; }
+  body[data-page="virtual"] .topbar .brand > span:last-child { font-size: 0; }
+  @media (max-width: 340px) { body .topbar .brand > span:last-child { font-size: 0; } }
+  body .topbar .header-actions { margin-left: auto; gap: 6px; min-width: 0; }
+  body .topbar .header-actions :is(.icon-button, .shell-button, .avatar) { width: 36px; height: 36px; flex: none; }
+  body .topbar .sync-badge { display: none; }
+  body .topbar select { max-width: 40vw; min-width: 72px; flex: 0 1 auto; }
+  @media (max-width: 340px) { body .topbar .header-actions :is(.icon-button, .shell-button, .avatar) { width: 32px; height: 32px; } body .topbar .brand-version { display: none; } body[data-page="real"] .topbar .brand-version, body[data-page="comparison"] .topbar .brand-version { display: inline-block; } }
+  body .chart-legend { flex-wrap: wrap; }
+  body .topbar nav { display: flex !important; position: fixed; z-index: 60; left: 0; right: 0; bottom: 0; top: auto; width: auto; margin: 0; gap: 0; order: 0;
+    height: calc(var(--bar) + var(--sab)); padding: 0 var(--sar) var(--sab) var(--sal); overflow: visible;
+    background: var(--paper); border-top: 1px solid var(--line); }
+  body .topbar nav a { flex: 1; min-width: 0; height: var(--bar); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    margin: 0; padding: 0 2px; border: 0; font-size: 10px; font-weight: 600; white-space: nowrap; }
+  body .topbar nav a::after { display: none; }
+  body .topbar nav a svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  body .topbar nav a.active { color: #4f86f7; }
+
+  /* menus open just under the header, never off screen */
+  body .shell-popover { position: fixed; top: calc(var(--sat) + var(--head) + 4px); right: calc(var(--gutter) + var(--sar)); left: auto;
+    width: min(320px, calc(100vw - 2 * var(--gutter))); max-height: calc(100dvh - var(--head) - var(--sat) - var(--bar) - var(--sab) - 16px); overflow: auto; z-index: 70; }
+  body .shell-popover .menu-item { min-height: 44px; font-size: 14px; }
+  body .hud-control, body .hud-control + hr, body .shell-popover hr:has(+ .hud-control) { display: none; }
+
+  /* page */
+  body main { width: auto; margin: 0; padding: 12px calc(var(--gutter) + var(--sar)) 20px calc(var(--gutter) + var(--sal)); }
+  body .page-heading { gap: 6px; margin-bottom: 10px; }
+  body .page-heading h1 { font-size: 21px; letter-spacing: -.5px; }
+  body .page-heading .muted, body .page-heading .eyebrow, body .update-time { display: none; }
+  body .simulation-actions { gap: 10px; justify-content: space-between; width: 100%; }
+  body .view-tabs { position: sticky; top: calc(var(--sat) + var(--head)); z-index: 30; max-width: 100%; margin: 0 0 12px; justify-content: flex-start;
+    overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  body .view-tabs::-webkit-scrollbar { display: none; }
+  body .view-tabs button { flex: none; min-height: 36px; }
+  body .card, body .dashboard-grid .card { padding: 16px 14px; border-radius: 18px; min-width: 0; }
+  body :is(.dashboard-grid, .allocation-grid, .perf-grid, .paper-kpis, .comparison-summaries, .news-layout, .overview-grid, .lower-grid, .paper-layout) { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  body .paper-kpis { margin-bottom: 12px; }
+  body .range-tabs { position: static; width: 100%; max-width: 100%; margin: 0 0 12px; justify-content: space-between; overflow-x: auto; }
+  body .perf-card .perf-tabs { position: static; width: 100%; margin: 0 0 10px; }
+  body .range-tabs button { min-height: 32px; }
+  body .allocation-body { grid-template-columns: minmax(0, 1fr); min-height: 0; justify-items: center; }
+  body .allocation-body .legend { width: 100%; }
+  body #holdingsTreemap .treemap-card { width: 100%; padding: 14px 10px 10px; }
+  body #holdingsTreemap .perf-tabs { position: static; margin-bottom: 8px; }
+
+  /* forms: 16px fields, otherwise iOS zooms into the page on focus */
+  body :is(input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea),
+  body [data-tab-panel="operation"] .trade-card :is(input:not([type=checkbox]), select) { font-size: 16px; min-height: 44px; }
+  body input[type=date] { -webkit-appearance: none; appearance: none; }
+  body [data-tab-panel="operation"]:not([hidden]) { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  body [data-tab-panel="operation"] .trade-card { padding: 16px 14px; }
+  body [data-tab-panel="operation"] .trade-card form > * { grid-column: span 6 !important; }
+  body [data-tab-panel="operation"] .trade-card form > button[type="submit"] { justify-self: stretch; height: 46px; font-size: 15px; }
+  body [data-tab-panel="operation"] .quote-input .soft-button { height: 44px; }
+  body .market-controls select { min-height: 36px; }
+
+  /* tables become cards; mobile.js copies each column title into data-label */
+  body .table-wrap, body table.m-cards { overflow: visible; min-width: 0 !important; width: 100%; }
+  body table.m-cards, body table.m-cards tbody, body table.m-cards thead { display: block; }
+  body table.m-cards thead tr { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 8px; }
+  body table.m-cards thead th { display: none; flex: none; padding: 7px 10px; border: 1px solid var(--line2); border-radius: 20px; white-space: nowrap; }
+  body table.m-cards thead th.m-sort { display: block; }
+  body table.m-cards tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 10px; padding: 12px; margin-bottom: 8px;
+    border: 1px solid var(--line); border-radius: 14px; }
+  body table.m-cards tbody td { display: block; min-width: 0; padding: 0; border: 0; text-align: left; font-size: 13px; overflow-wrap: anywhere; background: none !important; }
+  body table.m-cards tbody td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 2px; font-size: 9px; font-weight: 600;
+    letter-spacing: .6px; text-transform: uppercase; color: var(--muted); }
+  body table.m-cards tbody td.m-title, body table.m-cards tbody td.m-actions, body table.m-cards tbody td[colspan] { grid-column: 1 / -1; }
+  body table.m-cards tbody td:is(.m-title, .m-actions, [colspan])::before { display: none; }
+  body table.m-cards tbody td.m-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: stretch; }
+  body table.m-cards tbody td.m-actions:empty { display: none; }
+  body table.m-cards tbody td.m-actions button { flex: 1; min-height: 38px; font-size: 13px; }
+  body table.m-cards tbody tr:is(.group-row, .empty-row) { display: block; }
+  body table.m-cards .asset-cell, body table.m-cards .journal-asset { min-width: 0; }
+  /* holdings: name and period change first, then value and gains */
+  body .positions-card table.m-cards tbody td.m-title { grid-column: 1 / 3; grid-row: 1; }
+  body .positions-card table.m-cards tbody td[data-column="variation"] { grid-column: 3; grid-row: 1; text-align: right; }
+  body .positions-card table.m-cards tbody td.m-actions { order: 9; }
+  body .positions-card .asset-holding { display: none; }
+  body .positions-card { padding: 14px 10px; }
+  body .positions-card .position-tools { flex-wrap: wrap; gap: 8px; }
+  body .positions-card .search { flex: 1 1 100%; }
+  body .positions-card .search input { width: 100%; min-width: 0; }
+
+  body :is(.dividend-split) { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  body .dividend-item { gap: 10px; }
+  body .dividend-info { min-width: 0; }
+
+  /* dialogs: sheets rising from the bottom */
+  body dialog[open] { width: 100vw; max-width: 100vw; max-height: calc(100dvh - var(--sat) - 12px); margin: auto 0 0; border-radius: 22px 22px 0 0;
+    padding-left: var(--sal); padding-right: var(--sar); overscroll-behavior: contain; }
+  body dialog .dialog-shell, body dialog .profile-shell { max-height: calc(100dvh - var(--sat) - 12px); overflow: auto; padding: 18px 14px calc(18px + var(--sab)); }
+  body .profile-row { grid-template-columns: minmax(0, 1fr); }
+  body .dialog-close { min-width: 40px; min-height: 40px; }
+  body .account-dashboard { padding: 14px 10px; }
+  body .account-kpis.account-gains { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  body .account-gains strong { font-size: 18px; }
+  body .shell-toast { bottom: calc(var(--bar) + var(--sab) + 12px); }
+
+  /* trading: a tall chart, then the watch list */
+  html:has(body.trading-page), body.trading-page { overflow-x: hidden; overflow-y: visible; height: auto; }
+  body.trading-page { overflow-y: visible; }
+  body.trading-page main { display: block; height: auto; max-height: none; padding-top: 8px; }
+  body.trading-page .market-grid { display: flex; flex-direction: column; gap: 10px; height: auto; max-height: none; min-height: 0; }
+  body.trading-page .market-chart { flex: none; width: 100%; min-width: 0; height: calc(100dvh - var(--head) - var(--sat) - var(--bar) - var(--sab) - 20px); min-height: 460px; }
+  body.trading-page .market-watch { width: 100%; height: auto; max-height: none; }
+  body.trading-page .market-controls { position: relative; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 8px; }
+  body.trading-page .market-controls > * { flex: none; flex-wrap: nowrap; }
+  body.trading-page .market-buttons button { min-height: 34px; }
+  body.trading-page .watch-scroll { max-height: none; overflow-x: hidden; }
+
+  body.trading-page .market-grid > * { min-width: 0; max-width: 100%; }
+  body.trading-page .watch-table { table-layout: fixed; }
+  body.trading-page .watch-table th:first-child { width: 40%; min-width: 0; }
+  body.trading-page .watch-table :is(th, td):nth-child(3):not([colspan]) { display: none; }
+  body.trading-page .watch-table :is(th, td):last-child { width: 30px; }
+  body .news-feed .card-heading { flex-wrap: wrap; gap: 8px; }
+
+  /* sign-in */
+  body.auth-page { padding-bottom: var(--sab); }
+  body.auth-page main.auth-layout { display: block; width: 100%; padding: 0; }
+  body.auth-page .auth-story { display: none; }
+  body.auth-page .auth-panel { min-height: 100dvh; padding: calc(var(--sat) + 64px) calc(20px + var(--sar)) 24px calc(20px + var(--sal)); }
+  body.auth-page .auth-tools { top: calc(var(--sat) + 10px) !important; right: calc(12px + var(--sar)) !important; }
+}
+
+/* phone held sideways: little height, so a lower bar and denser cards */
+@media (pointer: coarse) and (max-height: 500px) {
+  :root { --bar: 44px; }
+  body .topbar nav a { flex-direction: row; gap: 6px; font-size: 11px; }
+  body .topbar nav a svg { width: 18px; height: 18px; }
+  body table.m-cards tbody tr { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  body .positions-card table.m-cards tbody td.m-title { grid-column: 1 / 6; }
+  body .positions-card table.m-cards tbody td[data-column="variation"] { grid-column: 6; }
+  body .view-tabs { position: static; }
+  body .account-kpis.account-gains { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  body .topbar { position: relative; padding-top: calc(var(--sat) + 4px); padding-bottom: 4px; }
+  body.trading-page .market-chart { height: calc(100dvh - var(--bar) - var(--sab) - 8px); min-height: 280px; }
+}
