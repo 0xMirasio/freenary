@@ -168,8 +168,8 @@ export function drawBars(svg, tooltip, groups, mode, { labels = true } = {}) {
   const values = groups.flatMap(group => group.bars.map(bar => bar.value)).filter(Number.isFinite);
   const top = Math.max(0, ...values), bottom = Math.min(0, ...values);
   const span = Math.max(top - bottom, .1);
-  const pad = { t: 24, r: 10, b: 30, l: 10 };
-  const y = value => pad.t + 14 + (top - value) / span * (h - pad.t - pad.b - 28);
+  const pad = { t: 34, r: 10, b: 30, l: 10 };
+  const y = value => pad.t + 14 + (top - value) / span * (h - pad.t - pad.b - 44);
   const slot = (w - pad.l - pad.r) / slots.length;
   const width = Math.max(2, Math.min(46, slot * .72 / groups.length));
   let html = `<line x1="${pad.l}" x2="${w - pad.r}" y1="${y(0)}" y2="${y(0)}" stroke="${cv('--muted')}" stroke-opacity=".5"/>`;
@@ -189,7 +189,11 @@ export function drawBars(svg, tooltip, groups, mode, { labels = true } = {}) {
       const rounded = Math.abs(bar.value) >= 10 ? Math.round(bar.value) : Math.round(bar.value * 10) / 10;
       const text = rounded === 0 ? '0%' : `${rounded > 0 ? '+' : ''}${decimal.format(rounded)}%`;
       const size = Math.max(7, Math.min(10, width / 2.6));
-      html += `<text x="${left + width / 2}" y="${bar.value >= 0 ? y1 - 4 : y1 + size + 3}" text-anchor="middle" fill="${color}" font-size="${size.toFixed(1)}" font-weight="700">${escape(text)}</text>`;
+      const tx = left + width / 2;
+      // Narrow slots (half-width cards): write the figure upwards so neighbours do not overlap.
+      html += width < 24
+        ? `<text transform="translate(${tx + 3} ${bar.value >= 0 ? y1 - 3 : y1 + 3}) rotate(-90)" text-anchor="${bar.value >= 0 ? 'start' : 'end'}" fill="${color}" font-size="8.5" font-weight="700">${escape(text)}</text>`
+        : `<text x="${tx}" y="${bar.value >= 0 ? y1 - 4 : y1 + size + 3}" text-anchor="middle" fill="${color}" font-size="${size.toFixed(1)}" font-weight="700">${escape(text)}</text>`;
     });
     if (index % every === 0 || index === slots.length - 1) html += `<text x="${center}" y="${h - 8}" text-anchor="middle" fill="${cv('--muted')}" font-size="10">${escape(bucket.label(time))}</text>`;
   });

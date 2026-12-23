@@ -191,3 +191,32 @@ select.envelope-select{width:100%}
 .private-toggle input{width:auto!important;margin:0}
 .private-stale{color:var(--red-ink)}
 table:has(#privateRows) th:first-child,#privateRows td:first-child{text-align:left}
+/* v1.6.0: compact dashboard (two graphs side by side on a computer) and performance by holding */
+.treemap-tools{display:flex;align-items:center;gap:12px;margin-top:6px;flex-wrap:wrap}
+.treemap-unit{position:static!important}
+.treemap-missing{font-size:11px;color:var(--muted)}
+.treemap{position:relative;height:300px;margin-top:10px;overflow:hidden;border-radius:10px}
+.treemap-cell{position:absolute;box-sizing:border-box;border:1px solid var(--paper);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;overflow:hidden;color:#fff;text-align:center;line-height:1.15;padding:2px}
+.treemap-cell.up{background:#2f7d55}.treemap-cell.down{background:#b34a45}
+.treemap-cell strong,.treemap-cell span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.treemap-cell span{font-size:.85em;font-weight:500}
+.treemap-empty{display:flex;align-items:center;justify-content:center;height:100%;margin:0}
+@media(min-width:1100px){
+  .dashboard-grid:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:stretch}
+  .dashboard-grid .virtual-gain{grid-column:1/-1;margin:0;padding:14px 22px}
+  .dashboard-grid .perf-grid{display:contents}
+  .dashboard-grid .card{margin:0;min-width:0}
+  .dashboard-grid .performance-card{min-height:0;padding:18px 20px 14px;display:flex;flex-direction:column}
+  .dashboard-grid .performance-card .hero-value{font-size:34px;margin:4px 0}
+  .dashboard-grid .performance-card .latent-summary{margin-top:6px}
+  .dashboard-grid .performance-card .chart-wrap{flex:1;height:auto;min-height:200px;margin-top:8px}
+  .dashboard-grid .performance-card .chart-wrap svg{position:absolute;inset:0}
+  .dashboard-grid .perf-card{padding:18px 20px 14px;display:flex;flex-direction:column}
+  .dashboard-grid .perf-card .perf-tabs{top:16px;right:16px}
+  .dashboard-grid .perf-card .card-heading{padding-right:270px;min-height:40px}
+  .dashboard-grid .perf-card .card-heading h2{font-size:18px}
+  .dashboard-grid .perf-card .perf-wrap{flex:1;height:auto;min-height:230px}
+  .dashboard-grid .perf-card .perf-wrap svg{position:absolute;inset:0}
+  .dashboard-grid .treemap{flex:1;height:auto;min-height:260px}
+  .dashboard-grid #holdingsTreemap .card{grid-column:1/-1}
+}

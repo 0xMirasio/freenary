@@ -1301,14 +1301,43 @@ def tradingview_instruments(user_id, include_hidden=False):
     return sorted(items, key=lambda item: (item["position"] is None, item["position"] or 0, item["identifier"]))
 
 
+def instrument_aliases(user_id, identifier, book_keys):
+    """Every identifier of the user's operations naming the same instrument: the journal may hold the ISIN
+    (US67066G1040, broker exports) and the ticker (NVDA, typed in the app) of one share."""
+    marks = ",".join("?" * len(book_keys))
+    with db_connect() as db:
+        used = {str(r[0]).upper() for r in db.execute("SELECT identifier FROM real_trades WHERE user_id=?", (user_id,))}
+        used |= {str(r[0]).upper() for r in db.execute(f"SELECT identifier FROM paper_trades WHERE user_id IN ({marks})", book_keys)}
+        known = {str(r[0]).upper(): r[1] for r in db.execute(f"SELECT identifier,symbol FROM paper_quotes WHERE user_id IN ({marks})", book_keys) if r[1]}
+
+    def symbol(item):
+        if private_assets.is_private(item):
+            return item
+        if known.get(item):
+            return known[item].upper()
+        try:
+            return (resolve_asset(clean_row({"identifier": item}))["symbol"] or item).upper()
+        except Exception:
+            return item
+
+    candidates = sorted(used | {identifier})
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        symbols = dict(zip(candidates, pool.map(symbol, candidates)))
+    return {item for item in candidates if symbols[item] == symbols[identifier]}
+
+
 def trading_transactions(user_id, raw_identifier):
-    """Real and virtual trades of one instrument, plus the average cost of open positions."""
+    """Real and virtual trades of one instrument (every virtual portfolio), plus the average cost of open positions."""
     identifier = identifier_value(raw_identifier)
     trades, costs = [], []
+    books = [book["key"] for book in paper_service.books(user_id)] or [user_id]
+    aliases = instrument_aliases(user_id, identifier, books)
+    names = sorted(aliases)
     with db_connect() as db:
-        for source, table, extra in (("real", "real_trades", ", group_name AS grp"), ("virtual", "paper_trades", ", group_name AS grp")):
-            for row in db.execute(f"SELECT side,shares,price,currency,original_price,fx_rate,recorded_at{extra} FROM {table} "
-                                  "WHERE user_id=? AND UPPER(identifier)=? AND side IN ('buy','sell') ORDER BY recorded_at", (user_id, identifier)):
+        for source, table, owners in (("real", "real_trades", [user_id]), ("virtual", "paper_trades", books)):
+            for row in db.execute(f"SELECT side,shares,price,currency,original_price,fx_rate,recorded_at,group_name AS grp FROM {table} "
+                                  f"WHERE user_id IN ({','.join('?' * len(owners))}) AND UPPER(identifier) IN ({','.join('?' * len(names))}) "
+                                  "AND side IN ('buy','sell') ORDER BY recorded_at", (*owners, *names)):
                 original = row["original_price"] if row["original_price"] is not None else row["price"]
                 trades.append({"source": source, "side": row["side"], "time": row["recorded_at"] // 1000, "shares": row["shares"],
                                "price": original, "currency": row["currency"] or "EUR", "priceEur": row["price"], "group": row["grp"]})
@@ -1321,12 +1350,12 @@ def trading_transactions(user_id, raw_identifier):
         shares = sum(row[0] for row in rows)
         costs.append({"source": source, "price": sum(row[0] * row[1] for row in rows) / shares, "currency": currency, "shares": shares})
     try:
-        real = [asset for asset in build_portfolio(user_id, False)["assets"] if str(asset.get("id", "")).upper() == identifier and not asset.get("isCash")]
+        real = [asset for asset in build_portfolio(user_id, False)["assets"] if str(asset.get("id", "")).upper() in aliases and not asset.get("isCash")]
         average("real", real, "shares", "pruQuote", "pruQuoteCurrency")
     except Exception:
         pass
     try:
-        virtual = [p for p in paper_service.portfolio(paper_service.resolve(user_id), False)["positions"] if str(p.get("identifier", "")).upper() == identifier]
+        virtual = [p for key in books for p in paper_service.portfolio(key, False, fetch=False)["positions"] if str(p.get("identifier", "")).upper() in aliases]
         average("virtual", virtual, "shares", "pruQuote", "pruQuoteCurrency")
     except Exception:
         pass

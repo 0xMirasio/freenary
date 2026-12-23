@@ -1,7 +1,8 @@
 const cv = name => (window.cssVar ? window.cssVar(name) : '') || '#888';
 import { mountPrivateToggle, mountPrivateTab } from '/private-assets.js?v=20261221-v159';
 import { mountPortfolioPerformance, adjustForDeposits } from '/portfolio-performance.js?v=20261220-v155';
-import { mountPerformanceCharts, mountEnvelopeChart, drawLines } from '/perf-charts.js?v=20261220-v155';
+import { mountPerformanceCharts, mountEnvelopeChart, drawLines } from '/perf-charts.js?v=20261223-v160';
+import { mountTreemap } from '/treemap.js?v=20261223-v160';
 import { createPositionTable } from '/positions.js?v=20261221-v159';
 import { formatNativePrice } from '/quotes.js?v=20261202-shared-performance';
 import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=20261220-v156';
@@ -102,6 +103,7 @@ const virtualPerformance = $('#portfolioPerformance') ? mountPortfolioPerformanc
 
 const performanceCharts = $('#performanceCharts') ? mountPerformanceCharts($('#performanceCharts')) : null;
 const envelopeChart = $('#envelopeChart') ? mountEnvelopeChart($('#envelopeChart')) : null;
+const treemap = $('#holdingsTreemap') ? mountTreemap($('#holdingsTreemap')) : null;
 // Comparison: performance lines of every selected portfolio are drawn by the main chart; bars per day / month / year below.
 const comparisonBars = $('#comparisonBars') ? mountPerformanceCharts($('#comparisonBars'), { showLine: false }) : null;
 
@@ -246,6 +248,7 @@ function renderVirtual() {
     totalReturn:p.gain,totalReturnPercent:p.gainPercent
   })).concat(liquidityLines(data.account,data.envelopes||[]));
   virtualTable.update(lines,data.value);
+  treemap.update(lines);
   allocations.group.update(aggregate(lines,'group'),data.value);
   allocations.sector.update(aggregate(lines,'sector'),data.value);
   allocations.asset.update(aggregate(lines,'id',(id,line)=>line.name||id),data.value);

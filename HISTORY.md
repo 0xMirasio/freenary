@@ -139,3 +139,13 @@ an identifier `PRIV-<NAME>` shared by the real and the virtual portfolios of the
 the user change the price (the portfolios are revalued at once and the history records it) or delete the unused ones.
 Private ISINs are left out of TradingView, of the tracked quotes count and of the news; they are part of the profile
 backup (table `private_assets`).
+
+## 1.6.0
+
+Dashboard (real and virtual): more compact, two charts side by side on a computer. New "Performance par action" map
+(treemap): one rectangle per holding, its area proportional to its movement over the period, green up / red down, for
+1J/7J/1M/3M/1A (price movement of the shares held) or Tout (total gain against cost), sized by % or by € (saved).
+Per-period bar labels are written upwards in narrow slots.
+
+Fix: TradingView operation markers were missing when the trade was newer than the last cached candle, when it had been
+recorded under the ISIN while the chart is the ticker (or the reverse), and for every virtual portfolio but the first.

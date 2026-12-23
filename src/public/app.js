@@ -1,5 +1,6 @@
 import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v155';
-import { mountPerformanceCharts, mountEnvelopeChart } from '/perf-charts.js?v=20261220-v155';
+import { mountPerformanceCharts, mountEnvelopeChart } from '/perf-charts.js?v=20261223-v160';
+import { mountTreemap } from '/treemap.js?v=20261223-v160';
 import { createPositionTable } from '/positions.js?v=20261221-v159';
 import { mountPrivateToggle, mountPrivateTab } from '/private-assets.js?v=20261221-v159';
 import { nativePriceOnlyMarkup } from '/quotes.js?v=20261202-shared-performance';
@@ -31,6 +32,7 @@ const allocations = {
 const performance = mountPortfolioPerformance($('#portfolioPerformance'));
 const performanceCharts = mountPerformanceCharts($('#performanceCharts'));
 const envelopeChart = mountEnvelopeChart($('#envelopeChart'));
+const treemap = mountTreemap($('#holdingsTreemap'));
 
 const positionsTable = createPositionTable({
   table:$('#positionsTable'),body:$('#assetRows'),search:$('#searchInput'),groupButton:$('#groupToggle'),variationSelect:$('#variationSelect'),
@@ -324,6 +326,7 @@ function render() {
   performance.update(portfolio);
   performanceCharts.update([{ name: 'Réel', color: '#839ef6', series: portfolio.series || [], deposits: portfolio.deposits || [] }]);
   envelopeChart.update(portfolio.accountSeries || {}, portfolio.deposits || []);
+  treemap.update(portfolio.assets);
   renderEnvelopes();
   $('#updatedAt').textContent=new Date(portfolio.updatedAt).toLocaleTimeString((globalThis.LOCALE||'fr-FR'),{hour:'2-digit',minute:'2-digit'});
   $('#sourceName').textContent=`Source CSV · ${portfolio.sourceName}`;

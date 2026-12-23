@@ -40,6 +40,8 @@ export function mountTrades({ chart, series, host, button, pruButton, pruSelect,
       if (candles[middle].time <= time) low = middle; else high = middle - 1;
     }
     const next = candles[low + 1]?.time;
+    // Newer than the last candle (cached prices lag behind, or bought after the close): put it on that candle.
+    if (next === undefined && time - candles[low].time < 4 * 86400) return low;
     const span = next ? next - candles[low].time : candles.length > 1 ? candles[low].time - candles[low - 1 >= 0 ? low - 1 : 0].time || 86400 : 86400;
     return time - candles[low].time < Math.max(span, 1) * (next ? 1 : 1.5) ? low : -1;
   }
