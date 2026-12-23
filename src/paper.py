@@ -485,8 +485,9 @@ class PaperService:
                 for trade in db.execute('SELECT * FROM paper_trades WHERE user_id=? ORDER BY id',(user_id,)):
                     basis_trades.setdefault((trade['identifier'],trade['group_name']),[]).append(trade)
             now = int(time.time()*1000)
-            due = [p for p in positions if p['identifier'] not in private and (refresh or now-p['quoted_at'] > 30*60*1000 or p['identifier'] not in saved_quotes or p['identifier'] not in market_cache)]
+            due = [p for p in positions if p['identifier'] not in private and (refresh or now-p['quoted_at'] > 5*60*1000 or p['identifier'] not in saved_quotes or p['identifier'] not in market_cache)]
             quotes_due = bool(due)
+            quotes_expired = any(now-p['quoted_at'] > 15*60*1000 for p in due)
             if not fetch:
                 due = []
             def one(position):
@@ -580,7 +581,7 @@ class PaperService:
                     'envelopes':envelope_rows,'deposits':deposit_list,'depositTotal':sum(d['amount'] for d in deposit_list),
                     'value':value,'gain':value-account['initial_cash'],
                     'gainPercent':(value/account['initial_cash']-1)*100 if account['initial_cash'] else None,
-                    'sourceName':imported['filename'] if imported else None,'updatedAt':now,'quotesDue':quotes_due and not fetch}
+                    'sourceName':imported['filename'] if imported else None,'updatedAt':now,'quotesDue':quotes_due and not fetch,'quotesExpired':quotes_expired and not fetch}
 
 
 def compare_many(named, common=True):

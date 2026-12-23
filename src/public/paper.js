@@ -2,7 +2,7 @@ const cv = name => (window.cssVar ? window.cssVar(name) : '') || '#888';
 import { mountPrivateToggle, mountPrivateTab } from '/private-assets.js?v=20261221-v159';
 import { mountPortfolioPerformance, adjustForDeposits } from '/portfolio-performance.js?v=20261220-v155';
 import { mountPerformanceCharts, mountEnvelopeChart, drawLines } from '/perf-charts.js?v=20261223-v160';
-import { mountTreemap } from '/treemap.js?v=20261223-v162';
+import { mountTreemap } from '/treemap.js?v=20261223-v164';
 import { createPositionTable } from '/positions.js?v=20261221-v159';
 import { formatNativePrice } from '/quotes.js?v=20261202-shared-performance';
 import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=20261220-v156';
@@ -248,7 +248,7 @@ function renderVirtual() {
     totalReturn:p.gain,totalReturnPercent:p.gainPercent
   })).concat(liquidityLines(data.account,data.envelopes||[]));
   virtualTable.update(lines,data.value);
-  treemap.update(lines);
+  treemap.update(lines, data.trades || []);
   allocations.group.update(aggregate(lines,'group'),data.value);
   allocations.sector.update(aggregate(lines,'sector'),data.value);
   allocations.asset.update(aggregate(lines,'id',(id,line)=>line.name||id),data.value);
@@ -624,4 +624,4 @@ async function boot() {
   } catch(error) { message(error.message,true); }
 }
 boot();
-setInterval(()=>{if(!busy)action($('#refreshButton'),()=>load(true));},30*60_000);
+setInterval(()=>{if(!busy&&!document.hidden)action($('#refreshButton'),()=>load());},5*60_000); // live prices while the page is open

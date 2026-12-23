@@ -1,6 +1,6 @@
 import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v155';
 import { mountPerformanceCharts, mountEnvelopeChart } from '/perf-charts.js?v=20261223-v160';
-import { mountTreemap } from '/treemap.js?v=20261223-v162';
+import { mountTreemap } from '/treemap.js?v=20261223-v164';
 import { createPositionTable } from '/positions.js?v=20261221-v159';
 import { mountPrivateToggle, mountPrivateTab } from '/private-assets.js?v=20261221-v159';
 import { nativePriceOnlyMarkup } from '/quotes.js?v=20261202-shared-performance';
@@ -335,7 +335,7 @@ function render() {
   performance.update(portfolio);
   performanceCharts.update([{ name: 'Réel', color: '#839ef6', series: portfolio.series || [], deposits: portfolio.deposits || [] }]);
   envelopeChart.update(portfolio.accountSeries || {}, portfolio.deposits || []);
-  treemap.update(portfolio.assets);
+  treemap.update(portfolio.assets, portfolio.trades || []);
   renderEnvelopes();
   $('#updatedAt').textContent=new Date(portfolio.updatedAt).toLocaleTimeString((globalThis.LOCALE||'fr-FR'),{hour:'2-digit',minute:'2-digit'});
   $('#sourceName').textContent=`Source CSV · ${portfolio.sourceName}`;
@@ -419,4 +419,4 @@ $('#realSellFxButton').addEventListener('click',async()=>{try{const result=await
 for(const selector of ['#closeRealSell','#cancelRealSell'])$(selector).addEventListener('click',()=>$('#realSellDialog').close());
 sellForm.addEventListener('submit',async event=>{event.preventDefault();if(!realSellPosition)return;const button=$('#confirmRealSell');button.disabled=true;try{const payload={identifier:realSellPosition.id,group:realSellPosition.group,name:realSellPosition.name,side:'sell',confirmed:true,shares:sellForm.elements.mode.value==='all'?realSellPosition.shares:sellForm.elements.shares.value,price:sellForm.elements.price.value,currency:sellForm.elements.currency.value,fxRate:sellForm.elements.fxRate.value};const response=await fetch('/api/portfolio/trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}),data=await response.json();if(!response.ok)throw new Error(data.error||'Vente impossible');$('#realSellDialog').close();portfolio=data;render();toast('Vente enregistrée · produit ajouté aux liquidités')}catch(error){$('#realSellError').textContent=error.message}finally{button.disabled=false}});
 mountTabs($('#viewTabs'),{initial:'value'});
-boot();setInterval(()=>{if(portfolio)load(true)},30*60_000);
+boot();setInterval(()=>{if(portfolio&&!document.hidden)load()},5*60_000); // live prices while the page is open

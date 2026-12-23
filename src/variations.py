@@ -14,9 +14,38 @@ def pack_market_history(market):
     bars=[[int(t),float(p)] for t,p in zip(market.get('timestamp') or [],closes)
           if isinstance(t,(int,float)) and isinstance(p,(int,float)) and math.isfinite(p) and p>0]
     bars.sort(key=lambda p:p[0])
-    return {'price':meta.get('regularMarketPrice'),'asOf':meta.get('regularMarketTime') or (bars[-1][0] if bars else None),
+    packed={'price':meta.get('regularMarketPrice'),'asOf':meta.get('regularMarketTime') or (bars[-1][0] if bars else None),
             'timezone':meta.get('exchangeTimezoneName') or 'UTC','offset':meta.get('gmtoffset') or 0,
             'previousClose':meta.get('previousClose'),'bars':bars}
+    merge_recent(packed,market.get('recent'))
+    return packed
+
+
+def _zone(history):
+    try:return ZoneInfo(history.get('timezone') or 'UTC')
+    except (ZoneInfoNotFoundError,ValueError):return timezone(timedelta(seconds=history.get('offset') or 0))
+
+
+def merge_recent(history,recent):
+    """The daily series can miss a session (no close for 22/12 on US stocks): complete it from intraday bars and
+    keep the official previous close, so that "1D" compares the current price with yesterday, not two days ago."""
+    if not recent:
+        return
+    meta=recent.get('meta') or {}
+    previous=meta.get('previousClose')
+    if isinstance(previous,(int,float)) and previous>0:
+        history['previousClose']=previous
+    closes=(((recent.get('indicators') or {}).get('quote') or [{}])[0].get('close') or [])
+    tz=_zone(history)
+    by_day={}
+    for t,p in zip(recent.get('timestamp') or [],closes):
+        if isinstance(t,(int,float)) and isinstance(p,(int,float)) and math.isfinite(p) and p>0:
+            by_day[datetime.fromtimestamp(t,tz).date()]=[int(t),float(p)]
+    if not by_day:
+        return
+    known={datetime.fromtimestamp(t,tz).date() for t,_ in history['bars']}
+    latest=max(by_day)
+    history['bars']=sorted(history['bars']+[bar for day,bar in by_day.items() if day<latest and day not in known])
 
 
 def market_variations(history, shares, fx_rate, opened_at=None, cash=False):
@@ -36,8 +65,9 @@ def market_variations(history, shares, fx_rate, opened_at=None, cash=False):
         ref=None
         if name=='1d':
             ref=next(((t,p) for t,p,d in reversed(bars) if d<end_date),None)
-            if ref is None and isinstance(history.get('previousClose'),(int,float)) and history['previousClose']>0:
-                ref=(None,history['previousClose'])
+            previous=history.get('previousClose')
+            if isinstance(previous,(int,float)) and previous>0:
+                ref=(ref[0] if ref else None,previous)
         elif name=='all':
             if opened_at is None:
                 continue

@@ -20,9 +20,34 @@ export function shortName(name) {
 
 export const TREEMAP_PERIODS = { '1d': '1J', '7d': '7J', '1m': '1M', '3m': '3M', '1y': '1A', all: 'TOUT' };
 
+const DAY = 86_400_000;
+
+/** Gain of one holding over the period: its price move, but shares bought during the period only since their
+    purchase (and shares sold during it up to their sale). {amount, base} in euros, or null without history. */
+export function periodGain(asset, range, trades = []) {
+  const variation = asset.variations?.[range];
+  if (!Number.isFinite(variation?.amount) || !Number.isFinite(asset.value)) return null;
+  // Operations after the reference close belong to the period.
+  const reference = new Date(variation.since ?? (variation.asOf ?? Date.now()) - DAY);
+  reference.setHours(23, 59, 59, 999);
+  const id = String(asset.id || asset.identifier).toUpperCase(), group = asset.group;
+  let bought = 0, cost = 0, sold = 0, proceeds = 0;
+  for (const trade of trades) {
+    if (trade.recorded_at <= reference.getTime() || String(trade.identifier).toUpperCase() !== id || (trade.group_name ?? trade.group) !== group) continue;
+    if (trade.side === 'buy') { bought += trade.shares; cost += trade.shares * trade.price; }
+    else if (trade.side === 'sell') { sold += trade.shares; proceeds += trade.shares * trade.price; }
+  }
+  if (!bought && !sold) return { amount: variation.amount, base: asset.value - variation.amount };
+  const shares = asset.shares || 0;
+  const held = Math.max(0, shares - bought + sold);
+  const referencePrice = shares ? (asset.value - variation.amount) / shares : 0;
+  const base = held * referencePrice + cost;
+  return { amount: asset.value + proceeds - base, base };
+}
+
 /** One entry per holding (same identifier merged across envelopes): {id, name, label, amount, percent}.
     missing counts the holdings without data for the period. */
-export function holdingPerformance(assets, range) {
+export function holdingPerformance(assets, range, trades = []) {
   const groups = new Map();
   let missing = 0;
   for (const asset of assets || []) {
@@ -32,8 +57,9 @@ export function holdingPerformance(assets, range) {
       amount = asset.totalReturn;
       base = asset.cost;
     } else {
-      amount = asset.variations?.[range]?.amount;
-      base = Number.isFinite(amount) && Number.isFinite(asset.value) ? asset.value - amount : NaN;
+      const gain = periodGain(asset, range, trades);
+      amount = gain?.amount;
+      base = gain ? gain.base : NaN;
     }
     if (!Number.isFinite(amount) || !Number.isFinite(base)) { missing++; continue; }
     const id = asset.id || asset.identifier;
@@ -77,7 +103,7 @@ export function squarify(items, width, height) {
 }
 
 export function mountTreemap(container, { viewKey = `${page}.treemap` } = {}) {
-  let range = getView(`${viewKey}.range`, '1d', TREEMAP_PERIODS), unit = getView(`${viewKey}.unit`, 'pct', ['pct', 'eur']), assets = [];
+  let range = getView(`${viewKey}.range`, '1d', TREEMAP_PERIODS), unit = getView(`${viewKey}.unit`, 'pct', ['pct', 'eur']), assets = [], trades = [];
   const buttons = (options, selected, attribute) => Object.entries(options).map(([key, label]) =>
     `<button type="button" ${attribute}="${key}" aria-pressed="${key === selected}" class="${key === selected ? 'active' : ''}">${label}</button>`).join('');
   container.innerHTML = `<article class="card perf-card treemap-card"><div class="card-heading"><div><p class="eyebrow">PERFORMANCE PAR ACTION</p><h2>Répartition des gains</h2></div></div>
@@ -86,7 +112,7 @@ export function mountTreemap(container, { viewKey = `${page}.treemap` } = {}) {
     <div class="treemap" role="img" aria-label="Performance par action"></div></article>`;
   const map = container.querySelector('.treemap'), note = container.querySelector('.treemap-missing');
   function draw() {
-    const { items, missing } = holdingPerformance(assets, range);
+    const { items, missing } = holdingPerformance(assets, range, trades);
     note.textContent = missing ? `${missing} sans historique sur cette période` : '';
     const sized = items.map(item => ({ ...item, value: unit === 'eur' ? item.amount : item.percent })).map(item => ({ ...item, size: Math.abs(item.value) }));
     const width = map.clientWidth, height = map.clientHeight;
@@ -113,5 +139,5 @@ export function mountTreemap(container, { viewKey = `${page}.treemap` } = {}) {
     draw();
   });
   new ResizeObserver(draw).observe(map);
-  return { update(next) { assets = next || []; draw(); } };
+  return { update(next, operations) { assets = next || []; trades = operations || []; draw(); } };
 }

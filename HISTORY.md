@@ -168,3 +168,11 @@ operation name its virtual portfolio.
 
 On a computer (not on touch screens), the graph under the mouse gets a soft translucent blue halo (dashboard,
 comparison, allocation and TradingView charts).
+
+## 1.6.4
+
+Live prices: "1J" compares the current price with the true previous close, even when Yahoo's daily series misses a
+session (no 22/12 close on US stocks made Nebius show two sessions, in red). Before the open, yesterday's session is
+shown. Quotes are refreshed after 5 minutes (15 minutes at most before the page waits for current ones), and open
+pages reload every 5 minutes. "Performance par action" counts shares bought during the period since their purchase
+only (NVIDIA bought this week no longer shows the 3-month price drop).

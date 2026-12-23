@@ -50,7 +50,8 @@ SESSION_COOKIE = "freenary_session"
 SESSION_SECONDS = 30 * 24 * 60 * 60
 MAX_UPLOAD = 2 * 1024 * 1024
 BACKUP_UPLOAD = 100 * 1000 * 1000
-CACHE_SECONDS = 30 * 60
+CACHE_SECONDS = 5 * 60     # older quotes are served at once and refreshed in the background
+CACHE_EXPIRED = 15 * 60    # older than this, the page waits for current quotes (a live market must show today)
 CACHE = {}
 CACHE_LOCK = threading.Lock()
 HISTORY_LOCKS = {}
@@ -389,6 +390,17 @@ def resolve_asset(row):
             "sector": row["sector"] or result["sector"]}
 
 
+def market_with_recent(symbol, *args):
+    """The daily series of a symbol, plus a few days of intraday bars (current session and true previous close)."""
+    market = chart(symbol, *args)
+    if market.get("timestamp"):
+        try:
+            market["recent"] = chart(symbol, "5d", "30m", "")
+        except Exception:
+            pass
+    return market
+
+
 def fetch_asset_market(args):
     row, index, *rest = args
     private = (rest[0] if rest else {}).get(row["identifier"])
@@ -405,7 +417,7 @@ def fetch_asset_market(args):
         pass
     elif resolved["symbol"]:
         try:
-            market = chart(resolved["symbol"])
+            market = market_with_recent(resolved["symbol"])
         except Exception as error:
             issue = f"cotation indisponible pour {resolved['symbol']}: {error}"
     else:
@@ -1090,7 +1102,9 @@ def virtual_portfolio(key, force=False):
     if force:
         return paper_service.portfolio(key, True)
     data = paper_service.portfolio(key, False, fetch=False)
-    if data.get("quotesDue"):
+    if data.get("quotesExpired"):
+        data = paper_service.portfolio(key, False)  # too old: wait for current quotes
+    elif data.get("quotesDue"):
         refresh_in_background(("virtual", key), lambda: paper_service.portfolio(key, False))
     items = [(p["identifier"], p.get("quoteSymbol") or p["identifier"], p.get("name")) for p in data.get("positions", [])]
     if any(identifier and not icon_file(identifier) for identifier, _, _ in items):
@@ -1105,7 +1119,7 @@ def cached_portfolio(user_id):
         return None
     with CACHE_LOCK:
         cached = CACHE.get(str(source))
-    if not cached or cached["mtime"] != source.stat().st_mtime_ns:
+    if not cached or cached["mtime"] != source.stat().st_mtime_ns or time.time() - cached["at"] >= CACHE_EXPIRED:
         return None
     if time.time() - cached["at"] >= CACHE_SECONDS:
         # Stale while revalidate: answer at once, refresh the quotes in the background.
@@ -1132,7 +1146,7 @@ def _build_portfolio(user_id, force=False):
     cache_key, mtime = str(source), source.stat().st_mtime_ns
     with CACHE_LOCK:
         cached = CACHE.get(cache_key)
-        if not force and cached and cached["mtime"] == mtime:
+        if not force and cached and cached["mtime"] == mtime and time.time() - cached["at"] < CACHE_EXPIRED:
             if time.time() - cached["at"] >= CACHE_SECONDS:
                 # Stale while revalidate: answer at once, refresh the quotes in the background.
                 refresh_in_background(("real", user_id), lambda: build_portfolio(user_id, True))
@@ -1221,7 +1235,7 @@ def paper_quote(identifier):
     resolved = resolve_asset(clean_row({"identifier": identifier}))
     symbol = resolved.get("symbol") or identifier
     try:
-        market = chart(symbol, "2y", "1d", "")
+        market = market_with_recent(symbol, "2y", "1d", "")
         meta = market.get("meta") or {}
         price = positive_number(meta.get("regularMarketPrice"), "Cours")
         currency = meta.get("currency")

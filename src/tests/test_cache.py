@@ -40,6 +40,13 @@ class CacheTests(unittest.TestCase):
             self.assertIs(server.build_portfolio(2), built)  # stale value at once
             refresh.assert_called_once()
 
+    def test_old_cache_waits_for_current_quotes(self):
+        built = server.build_portfolio(2)
+        server.CACHE[str(server.source_for(2))]['at'] -= server.CACHE_EXPIRED + 1
+        rebuilt = server.build_portfolio(2)
+        self.assertIsNot(rebuilt, built)  # a live market must show today's prices, not this morning's
+        self.assertGreaterEqual(rebuilt['updatedAt'], built['updatedAt'])
+
 
 if __name__ == '__main__':
     unittest.main()
