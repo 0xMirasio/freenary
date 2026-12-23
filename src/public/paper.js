@@ -132,10 +132,13 @@ function liquidityLines(account, envelopeList=[]) {
   return envelopeList.flatMap(envelope=>[line(envelope.name,'EUR',envelope.cash||0,1),...(envelope.cashUsd>0?[line(envelope.name,'USD',envelope.cashUsd,rate)]:[])]);
 }
 
+const dividendChart = $('#dividendDonut') ? mountAllocation({donut:$('#dividendDonut'),legend:$('#dividendLegend'),idle:(items,total)=>({value:compactEuro(total),label:'12 mois'})}) : null;
 function renderVirtualDividends() {
   const list=data.positions.flatMap(p=>(p.upcomingDividends||[]).map(event=>({p,event}))).sort((a,b)=>a.event.date.localeCompare(b.event.date));
-  $('#dividendTotal').textContent=money.format(list.reduce((sum,{p,event})=>sum+p.shares*event.amountPerShare,0));
-  $('#dividendList').innerHTML=list.length?list.map(({p,event})=>{const day=new Date(`${event.date}T12:00:00`),source=event.sourceUrl?`<a href="${escape(event.sourceUrl)}" target="_blank" rel="noopener">${escape(event.source||'')}</a>`:escape(event.source||'');return `<div class="dividend-item"><div class="date-box"><strong>${day.getDate()}</strong>${day.toLocaleDateString((globalThis.LOCALE||'fr-FR'),{month:'short'}).replace('.','')}</div><div><div class="name">${escape(p.name)} <span class="account-pill">${escape(p.group)}</span></div><div class="meta">${number.format(p.shares)} parts · ${number.format(event.amountPerShare)} € / part · déclaré${source?' · '+source:''}</div></div><div class="dividend-amount">+ ${money.format(p.shares*event.amountPerShare)}</div></div>`}).join(''):'<p class="muted">Aucun dividende futur déclaré pour vos positions simulées.</p>';
+  const total=list.reduce((sum,{p,event})=>sum+p.shares*event.amountPerShare,0);
+  $('#dividendTotal').textContent=money.format(total);
+  dividendChart.update(aggregate(list.map(({p,event})=>({id:p.identifier,name:p.name,value:p.shares*event.amountPerShare})),'id',(id,item)=>item.name),total);
+  $('#dividendList').innerHTML=list.length?list.map(({p,event})=>{const day=new Date(`${event.date}T12:00:00`),source=event.sourceUrl?`<a href="${escape(event.sourceUrl)}" target="_blank" rel="noopener">${escape(event.source||'')}</a>`:escape(event.source||'');return `<div class="dividend-item"><div class="date-box"><strong>${day.getDate()}</strong>${day.toLocaleDateString((globalThis.LOCALE||'fr-FR'),{month:'short'}).replace('.','')}</div><div class="dividend-info"><div class="name"><img class="journal-icon" src="/icons/${encodeURIComponent(p.identifier)}.png" alt="" onerror="this.remove()">${escape(p.name)} <span class="account-pill">${escape(p.group)}</span></div><div class="meta">${number.format(p.shares)} parts · ${number.format(event.amountPerShare)} € / part · déclaré${source?' · '+source:''}</div></div><div class="dividend-amount">+ ${money.format(p.shares*event.amountPerShare)}</div></div>`}).join(''):'<p class="muted">Aucun dividende futur déclaré pour vos positions simulées.</p>';
 }
 
 const cashDialog=$('#cashDialog');

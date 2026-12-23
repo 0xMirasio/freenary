@@ -176,3 +176,10 @@ session (no 22/12 close on US stocks made Nebius show two sessions, in red). Bef
 shown. Quotes are refreshed after 5 minutes (15 minutes at most before the page waits for current ones), and open
 pages reload every 5 minutes. "Performance par action" counts shares bought during the period since their purchase
 only (NVIDIA bought this week no longer shows the 3-month price drop).
+
+## 1.6.5
+
+"Ajouter une opération" redesigned: two compact cards side by side (purchase and deposit), fields in a grid, a switch
+for private ISINs, the save button at the bottom right. "Dividendes à venir": a ring chart of each holding's share of
+the 12-month dividends, and logos in the list. The blue hover halo also highlights the line under the mouse in "Mes
+investissements", "Historique", the envelopes of "Gestion" and "ISIN privés" (computers only).

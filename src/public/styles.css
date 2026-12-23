@@ -136,9 +136,6 @@ table{min-width:1240px}th:nth-last-child(-n+7),td:nth-last-child(-n+7){text-alig
 /* Use the whole width: centred tab bar, multi-column forms and lists */
 .view-tabs{width:fit-content;max-width:100%;margin-left:auto;margin-right:auto}
 .real-trade-card form{max-width:none}
-[data-tab-panel="operation"] .trade-card form{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px 28px;align-items:start}
-[data-tab-panel="operation"] .trade-card form>p,[data-tab-panel="operation"] .trade-card form>button[type="submit"]{grid-column:1/-1;margin:0}
-[data-tab-panel="operation"] .trade-card form>button[type="submit"]{justify-self:start;min-width:260px}
 .dividend-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));column-gap:48px}
 .dividend-list>p{grid-column:1/-1}
 .virtual-gain{flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:6px 24px}
@@ -230,3 +227,40 @@ table:has(#privateRows) th:first-child,#privateRows td:first-child{text-align:le
     transform:translateY(-1px)}
 }
 @media (prefers-reduced-motion:reduce){.performance-card,.perf-card,.comparison-chart-card,.allocation-card{transition:none;transform:none!important}}
+/* v1.6.5: compact operation forms */
+[data-tab-panel="operation"]:not([hidden]){display:grid;grid-template-columns:minmax(0,2fr) minmax(280px,1fr);gap:16px;align-items:start;max-width:1120px;margin:0 auto}
+[data-tab-panel="operation"] .trade-card{margin:0;padding:20px 22px;border-radius:18px}
+[data-tab-panel="operation"] .trade-card h2{font-size:18px;margin:2px 0 14px}
+[data-tab-panel="operation"] .trade-card form{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px 12px;align-items:end}
+[data-tab-panel="operation"] .trade-card form>*{grid-column:span 6;margin:0;min-width:0}
+[data-tab-panel="operation"] .trade-card label{font-size:11px;font-weight:600;color:var(--muted);gap:5px}
+[data-tab-panel="operation"] .trade-card input:not([type=checkbox]),[data-tab-panel="operation"] .trade-card select{height:40px;padding:0 12px;font-size:14px;border-radius:11px}
+#realTradeForm>label:has(select[name=group]),#realTradeForm>label:has(input[name=sector]){grid-column:span 3}
+#tradeForm>label:has(select[name=side]),#tradeForm>label:has(select[name=group]),#tradeForm>label:has(input[name=sector]){grid-column:span 2}
+#realTradeForm>label:has(input[name=identifier]),#tradeForm>label:has(input[name=identifier]){grid-column:span 4}
+#realTradeForm>label:has(select[name=currency]),#tradeForm>label:has(select[name=currency]){grid-column:span 2}
+[data-tab-panel="operation"] .form-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+[data-tab-panel="operation"] .quote-input{display:flex;gap:8px;align-items:center}
+[data-tab-panel="operation"] .quote-input .soft-button{height:40px;padding:0 14px;border-radius:11px;flex-shrink:0}
+[data-tab-panel="operation"] .private-toggle{justify-self:start;order:-1;cursor:pointer}
+[data-tab-panel="operation"] .private-toggle input{appearance:none;-webkit-appearance:none;width:34px!important;height:20px!important;border-radius:20px;background:var(--line2);position:relative;cursor:pointer;transition:background .2s;border:0;padding:0}
+[data-tab-panel="operation"] .private-toggle input::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .2s}
+[data-tab-panel="operation"] .private-toggle input:checked{background:#4f86f7}
+[data-tab-panel="operation"] .private-toggle input:checked::after{transform:translateX(14px)}
+[data-tab-panel="operation"] .form-help:empty{display:none}
+[data-tab-panel="operation"] .trade-card form>p.form-help{font-size:12px}
+[data-tab-panel="operation"] .trade-card form>button[type="submit"]{justify-self:end;grid-column:1/-1;width:auto;min-width:0;height:40px;padding:0 20px;border-radius:11px;font-size:13px}
+@media(max-width:1000px){[data-tab-panel="operation"]:not([hidden]){grid-template-columns:1fr}}
+@media(max-width:600px){[data-tab-panel="operation"] .trade-card form>*{grid-column:span 6!important}[data-tab-panel="operation"] .trade-card form>button[type="submit"]{justify-self:stretch}}
+/* v1.6.5: dividends split between their breakdown and the calendar */
+.dividend-split{display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);gap:28px;align-items:start;margin-top:12px}
+.dividend-chart{display:flex;flex-direction:column;align-items:center;gap:14px}.dividend-chart .eyebrow{align-self:flex-start}.dividend-chart .legend{width:100%}
+.dividend-info .name{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+@media(max-width:850px){.dividend-split{grid-template-columns:1fr}}
+/* v1.6.5: the blue halo on the line under the mouse (computers only) */
+@media (hover:hover) and (pointer:fine){
+  :is(#assetRows,#virtualPositions,#realTradeHistory,#tradeHistory,#envelopeRows,#privateRows) tr:not(.group-row):not(.empty-row) td{transition:background-color .18s ease,box-shadow .18s ease}
+  :is(#assetRows,#virtualPositions,#realTradeHistory,#tradeHistory,#envelopeRows,#privateRows) tr:not(.group-row):not(.empty-row):hover td{background-color:rgba(84,142,255,.11);box-shadow:inset 0 1px 0 rgba(96,156,255,.55),inset 0 -1px 0 rgba(96,156,255,.55),inset 0 0 18px rgba(72,135,255,.10)}
+  :is(#assetRows,#virtualPositions,#realTradeHistory,#tradeHistory,#envelopeRows,#privateRows) tr:not(.group-row):not(.empty-row):hover td:first-child{box-shadow:inset 1px 0 0 rgba(96,156,255,.55),inset 0 1px 0 rgba(96,156,255,.55),inset 0 -1px 0 rgba(96,156,255,.55);border-radius:10px 0 0 10px}
+  :is(#assetRows,#virtualPositions,#realTradeHistory,#tradeHistory,#envelopeRows,#privateRows) tr:not(.group-row):not(.empty-row):hover td:last-child{box-shadow:inset -1px 0 0 rgba(96,156,255,.55),inset 0 1px 0 rgba(96,156,255,.55),inset 0 -1px 0 rgba(96,156,255,.55);border-radius:0 10px 10px 0}
+}
