@@ -374,7 +374,9 @@ def resolve_asset(row):
         query = symbol or identifier
         results = yahoo_search(query)
         if results:
-            match = next((item for item in results if item["symbol"].upper() == query.upper()), results[0])
+            # A bare ticker means that ticker on some exchange: "LQQ" is LQQ.PA, not the first hit LQQ3.L.
+            match = (next((item for item in results if item["symbol"].upper() == query.upper()), None)
+                     or next((item for item in results if item["symbol"].split(".")[0].upper() == query.upper()), results[0]))
             symbol = symbol or match["symbol"]
     except Exception:
         pass
@@ -712,6 +714,47 @@ def real_envelope(user_id, data):
             if source is not None:
                 store_csv(user_id, fields, records, dialect, source.name, db)
             return new
+
+
+def delete_real_line(user_id, data):
+    """Remove a line entered by mistake, as if it had never existed: the CSV line, its operations and its history;
+    the money its purchases took goes back to the envelope. A line with sales is a real one: sell it instead."""
+    identifier = str(data.get("identifier") or "").strip().upper()
+    group = str(data.get("group") or "").strip()
+    if data.get("confirmed") is not True:
+        raise ValueError("Veuillez confirmer la suppression.")
+    if identifier in CASH_CURRENCIES:
+        raise ValueError("Utilisez « Liquidités » pour les soldes en espèces.")
+    with portfolio_lock(user_id):
+        source = source_for(user_id)
+        if source is None:
+            raise ValueError("Position réelle introuvable.")
+        fields, records, dialect = portfolio_csv_records(source.read_text(encoding="utf-8-sig"))
+        kept = [r for r in records if not (clean_row(r)["identifier"] == identifier and clean_row(r)["group"] == group)]
+        if len(kept) == len(records):
+            raise ValueError("Position réelle introuvable.")
+        where = "user_id=? AND UPPER(identifier)=? AND group_name=?"
+        key = (user_id, identifier, group)
+        with db_connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute(f"SELECT 1 FROM real_trades WHERE {where} AND side='sell'", key).fetchone():
+                raise ValueError("Cette ligne a des ventes : utilisez « Vendre » pour la clôturer.")
+            buys = db.execute(f"SELECT recorded_at,shares*price FROM real_trades WHERE {where} AND side='buy'", key).fetchall()
+            refund = sum(amount for _, amount in buys)
+            if refund > 0:
+                change_cash_row(fields, kept, "LIQUIDITY_EURO", group, refund, add=True)
+            # History: replace the line's value by the money that would then still have been in cash.
+            asset_key = f"{group}|{identifier}"
+            cash_key = f"{group}|LIQUIDITY_EURO"
+            for when, value in db.execute("SELECT recorded_at,value FROM asset_snapshots WHERE user_id=? AND asset_key=?", (user_id, asset_key)).fetchall():
+                back = sum(amount for bought, amount in buys if bought <= when)
+                db.execute("UPDATE portfolio_snapshots SET value=value+? WHERE user_id=? AND recorded_at=?", (back - value, user_id, when))
+                if back:
+                    db.execute("INSERT INTO asset_snapshots VALUES(?,?,?,?) ON CONFLICT(user_id,asset_key,recorded_at) DO UPDATE SET value=value+excluded.value",
+                               (user_id, cash_key, when, back))
+            db.execute("DELETE FROM asset_snapshots WHERE user_id=? AND asset_key=?", (user_id, asset_key))
+            db.execute(f"DELETE FROM real_trades WHERE {where}", key)
+            store_csv(user_id, fields, kept, dialect, source.name, db)
 
 
 def real_view(user_id, force=False):
@@ -1851,6 +1894,15 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ValueError("Données invalides.")
                 identifier = trading_service.watch(user["id"], data.get("identifier"), data.get("remove") is True)
                 return self.send_json(200, {"identifier": identifier})
+            if parsed.path == "/api/portfolio/position/delete":
+                user = self.require_user()
+                if not user:
+                    return
+                data = self.json_body()
+                if not isinstance(data, dict):
+                    raise ValueError("Données invalides.")
+                delete_real_line(user["id"], data)
+                return self.send_json(200, real_view(user["id"], True))
             if parsed.path in {"/api/portfolio/deposit", "/api/portfolio/envelope"}:
                 user = self.require_user()
                 if not user:
@@ -1872,6 +1924,15 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ValueError("Données invalides.")
                 action = change_private_price if parsed.path.endswith("/price") else delete_private
                 return self.send_json(200, action(user["id"], data))
+            if parsed.path == "/api/virtual/position/delete":
+                user = self.require_user()
+                if not user:
+                    return
+                data = self.json_body()
+                if not isinstance(data, dict) or data.get("confirmed") is not True:
+                    raise ValueError("Veuillez confirmer la suppression.")
+                paper_service.delete_position(paper_service.resolve(user["id"], data.get("portfolio")), data)
+                return self.send_json(200, {"ok": True})
             if parsed.path in {"/api/virtual/deposit", "/api/virtual/envelope"}:
                 user = self.require_user()
                 if not user:

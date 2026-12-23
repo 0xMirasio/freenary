@@ -292,6 +292,7 @@ function openPosition(position,mode) {
   }
   $('#savePosition').textContent=edit?'Enregistrer la correction':'Confirmer la vente et supprimer';
   $('#positionSaleMode').value='all';$('#positionSaleMode').disabled=edit;$('#positionSaleShares').value='';
+  $('#deletePositionLine').hidden=!edit;
   updateSaleMode();
   $('#positionDialog').showModal();
   (edit?$('#positionShares'):$('#positionSalePrice')).focus();
@@ -497,6 +498,14 @@ if($('#bookCreateForm')) {
   for(const selector of ['#closePositionDialog','#cancelPositionDialog']) $(selector).addEventListener('click',()=>{if(!busy)$('#positionDialog').close();});
   $('#positionDialog').addEventListener('cancel',event=>{if(busy)event.preventDefault();});
   $('#positionSaleMode').addEventListener('change',updateSaleMode);
+  $('#deletePositionLine').addEventListener('click',event=>{
+    const position=selectedPosition;
+    if(!position||!window.confirm(`Supprimer la ligne « ${position.name} » (${position.group}) ? À utiliser pour une erreur de saisie : la ligne, ses achats et son historique sont effacés, et l’argent de ces achats revient dans les liquidités. Pour une vraie vente, utilisez « Supprimer / vendre ».`))return;
+    action(event.currentTarget,async()=>{
+      try{await api('/api/virtual/position/delete',{identifier:position.identifier,group:position.group,confirmed:true});$('#positionDialog').close();await load();message('Ligne supprimée.');}
+      catch(error){$('#positionError').textContent=error.message;}
+    });
+  });
   $('#positionSaleShares').addEventListener('input',updateSalePreview);
   $('#positionSalePrice').addEventListener('input',updateSalePreview);
   $('#positionSaleFxRate').addEventListener('input',updateSalePreview);

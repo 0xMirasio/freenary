@@ -149,3 +149,10 @@ Per-period bar labels are written upwards in narrow slots.
 
 Fix: TradingView operation markers were missing when the trade was newer than the last cached candle, when it had been
 recorded under the ISIN while the chart is the ticker (or the reverse), and for every virtual portfolio but the first.
+
+## 1.6.1
+
+"Modifier" (real and virtual) gets "Supprimer la ligne", for a line entered by mistake: the line, its operations and
+its history are erased and the money of its purchases returns to the envelope (a line with sales must be sold
+instead). Fix: a ticker without exchange suffix now resolves to that ticker ("LQQ" → LQQ.PA), not to the first search
+hit (LQQ3.L, a 3x product quoted in pence, which had inflated the portfolio by about 92 000 €).

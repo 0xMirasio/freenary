@@ -212,7 +212,16 @@ function setEditCurrency() {
   $('#realEditPriceLabel').textContent=`PRU par action (${usd?'USD':'EUR'})`;
 }
 
+// A line typed by mistake (wrong ISIN…): removed with its operations and history, its purchases refunded.
+let editedAsset=null;
+$('#deleteRealLine').addEventListener('click',async()=>{
+  const asset=editedAsset;
+  if(!asset||!window.confirm(`Supprimer la ligne « ${asset.name} » (${asset.group}) ? À utiliser pour une erreur de saisie : la ligne, ses achats et son historique sont effacés, et l’argent de ces achats revient dans les liquidités. Pour une vraie vente, utilisez « Vendre ».`))return;
+  try{await postPortfolio('/api/portfolio/position/delete',{identifier:asset.id,group:asset.group,confirmed:true});$('#realEditDialog').close();toast('Ligne supprimée');}
+  catch(error){$('#realEditError').textContent=error.message;}
+});
 function openRealEdit(asset) {
+  editedAsset=asset;
   editingAsset=asset;
   editForm.reset();
   $('#realEditTitle').textContent=`${asset.name} · ${asset.group}`;

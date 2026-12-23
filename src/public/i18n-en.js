@@ -618,6 +618,9 @@ export const EN = {
 "aujourd’hui": "today",
 "ISIN privé": "Private ISIN",
 "Aucun ISIN privé. Cochez « ISIN privé » dans « Ajouter une opération » pour en créer un.": "No private ISIN. Tick “Private ISIN” in “Add an operation” to create one.",
+"Supprimer la ligne": "Delete the line",
+"Ligne supprimée": "Line deleted",
+"Ligne supprimée.": "Line deleted.",
 };
 
 const D = '(.+?)';

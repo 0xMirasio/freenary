@@ -282,6 +282,32 @@ class PaperService:
                 return None
             raise ValueError('Action d’enveloppe inconnue.')
 
+    def delete_position(self, key, data):
+        """Remove a virtual line entered by mistake, with its operations and history; its purchases are refunded."""
+        identifier = identifier_value(data.get('identifier'))
+        group = str(data.get('group') or envelopes.DEFAULT_VIRTUAL)[:200]
+        where = 'user_id=? AND identifier=? AND group_name=?'
+        item = (key, identifier, group)
+        with self.lock(key), self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if not db.execute(f'SELECT 1 FROM paper_positions WHERE {where}', item).fetchone():
+                raise ValueError('Cette position n’existe plus.')
+            if db.execute(f"SELECT 1 FROM paper_trades WHERE {where} AND side='sell'", item).fetchone():
+                raise ValueError('Cette ligne a des ventes : utilisez « Supprimer / vendre » pour la clôturer.')
+            buys = db.execute(f"SELECT recorded_at,shares*price FROM paper_trades WHERE {where} AND side='buy'", item).fetchall()
+            refund = sum(amount for _, amount in buys)
+            if refund > 0:
+                envelopes.add_virtual_cash(db, key, group, eur=refund)
+            for when, value in db.execute(f'SELECT recorded_at,value FROM paper_asset_snapshots WHERE {where}', item).fetchall():
+                back = sum(amount for bought, amount in buys if bought <= when)
+                db.execute('UPDATE paper_snapshots SET value=value+? WHERE user_id=? AND recorded_at=?', (back - value, key, when))
+                if back:
+                    db.execute("INSERT INTO paper_asset_snapshots VALUES(?,'LIQUIDITY_EURO',?,?,?) ON CONFLICT(user_id,identifier,group_name,recorded_at) DO UPDATE SET value=value+excluded.value",
+                               (key, group, when, back))
+            for table in ('paper_asset_snapshots', 'paper_trades', 'paper_positions'):
+                db.execute(f'DELETE FROM {table} WHERE {where}', item)
+            self.snapshot(db, key)
+
     def rename_book(self, user_id, key, name):
         key, name = self.resolve(user_id, key), book_name(name)
         with self.lock(user_id), self.connect() as db:
