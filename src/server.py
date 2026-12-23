@@ -438,7 +438,7 @@ def fx_rates(currencies):
 # Company logos. Downloaded files live in state/icons (a persistent volume: files written inside the container
 # are lost at every deploy); the few shipped with the image stay in public/icons as a fallback.
 ISSUER_DOMAINS = (
-    ("amundi", "amundi.com"), ("lyxor", "amundi.com"), ("ishares", "ishares.com"), ("vaneck", "vaneck.com"),
+    ("mirova", "mirova.com"), ("amundi", "amundi.com"), ("lyxor", "amundi.com"), ("ishares", "ishares.com"), ("vaneck", "vaneck.com"),
     ("bnpp", "bnpparibas.com"), ("bnp paribas", "bnpparibas.com"), ("jpmorgan", "jpmorgan.com"), ("yieldmax", "yieldmaxetfs.com"),
     ("he-ym", "yieldmaxetfs.com"), ("xtrackers", "dws.com"), ("spdr", "ssga.com"), ("wisdomtree", "wisdomtree.eu"),
     ("invesco", "invesco.com"), ("vanguard", "vanguard.com"), ("anthropic", "anthropic.com"), ("openai", "openai.com"),
@@ -716,9 +716,14 @@ def real_envelope(user_id, data):
             return new
 
 
+def day_start_ms():
+    return int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000)
+
+
 def delete_real_line(user_id, data):
-    """Remove a line entered by mistake, as if it had never existed: the CSV line, its operations and its history;
-    the money its purchases took goes back to the envelope. A line with sales is a real one: sell it instead."""
+    """Remove a line the user does not want (wrong ISIN, duplicate). Cash is never touched.
+    A line that only exists since today was a typing mistake: its operations and its points in the graphs go too.
+    An older line keeps its journal and past history; it simply disappears from now on."""
     identifier = str(data.get("identifier") or "").strip().upper()
     group = str(data.get("group") or "").strip()
     if data.get("confirmed") is not True:
@@ -733,27 +738,17 @@ def delete_real_line(user_id, data):
         kept = [r for r in records if not (clean_row(r)["identifier"] == identifier and clean_row(r)["group"] == group)]
         if len(kept) == len(records):
             raise ValueError("Position réelle introuvable.")
-        where = "user_id=? AND UPPER(identifier)=? AND group_name=?"
-        key = (user_id, identifier, group)
+        asset_key = f"{group}|{identifier}"
         with db_connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            if db.execute(f"SELECT 1 FROM real_trades WHERE {where} AND side='sell'", key).fetchone():
-                raise ValueError("Cette ligne a des ventes : utilisez « Vendre » pour la clôturer.")
-            buys = db.execute(f"SELECT recorded_at,shares*price FROM real_trades WHERE {where} AND side='buy'", key).fetchall()
-            refund = sum(amount for _, amount in buys)
-            if refund > 0:
-                change_cash_row(fields, kept, "LIQUIDITY_EURO", group, refund, add=True)
-            # History: replace the line's value by the money that would then still have been in cash.
-            asset_key = f"{group}|{identifier}"
-            cash_key = f"{group}|LIQUIDITY_EURO"
-            for when, value in db.execute("SELECT recorded_at,value FROM asset_snapshots WHERE user_id=? AND asset_key=?", (user_id, asset_key)).fetchall():
-                back = sum(amount for bought, amount in buys if bought <= when)
-                db.execute("UPDATE portfolio_snapshots SET value=value+? WHERE user_id=? AND recorded_at=?", (back - value, user_id, when))
-                if back:
-                    db.execute("INSERT INTO asset_snapshots VALUES(?,?,?,?) ON CONFLICT(user_id,asset_key,recorded_at) DO UPDATE SET value=value+excluded.value",
-                               (user_id, cash_key, when, back))
-            db.execute("DELETE FROM asset_snapshots WHERE user_id=? AND asset_key=?", (user_id, asset_key))
-            db.execute(f"DELETE FROM real_trades WHERE {where}", key)
+            today = day_start_ms()
+            older = db.execute("SELECT 1 FROM asset_snapshots WHERE user_id=? AND asset_key=? AND recorded_at<?", (user_id, asset_key, today)).fetchone() \
+                or db.execute("SELECT 1 FROM real_trades WHERE user_id=? AND UPPER(identifier)=? AND group_name=? AND recorded_at<?", (user_id, identifier, group, today)).fetchone()
+            if not older:
+                db.execute("UPDATE portfolio_snapshots SET value=value-(SELECT a.value FROM asset_snapshots a WHERE a.user_id=portfolio_snapshots.user_id AND a.asset_key=? AND a.recorded_at=portfolio_snapshots.recorded_at) "
+                           "WHERE user_id=? AND recorded_at IN (SELECT recorded_at FROM asset_snapshots WHERE user_id=? AND asset_key=?)", (asset_key, user_id, user_id, asset_key))
+                db.execute("DELETE FROM asset_snapshots WHERE user_id=? AND asset_key=?", (user_id, asset_key))
+                db.execute("DELETE FROM real_trades WHERE user_id=? AND UPPER(identifier)=? AND group_name=?", (user_id, identifier, group))
             store_csv(user_id, fields, kept, dialect, source.name, db)
 
 
@@ -1269,6 +1264,11 @@ def enrich_virtual(data, user_id=None):
     account = data.get("account") or {}
     shared = real_sectors(user_id)
     for position in data.get("positions", []):
+        if not position.get("isPrivate") and str(position.get("name") or "").upper() in ("", position["identifier"].upper()):
+            try:
+                position["name"] = resolve_asset(clean_row({"identifier": position["identifier"]}))["name"]
+            except Exception:
+                pass
         cached = RESOLUTION_CACHE.get((position["identifier"], "", ""))
         position["sector"] = (position.get("sector") or shared.get(position["identifier"].upper())
                               or (cached or {}).get("sector") or infer_sector(position["name"]))
@@ -1373,17 +1373,20 @@ def trading_transactions(user_id, raw_identifier):
     """Real and virtual trades of one instrument (every virtual portfolio), plus the average cost of open positions."""
     identifier = identifier_value(raw_identifier)
     trades, costs = [], []
-    books = [book["key"] for book in paper_service.books(user_id)] or [user_id]
+    owned = paper_service.books(user_id)
+    books = [book["key"] for book in owned] or [user_id]
+    book_names = {book["key"]: book["name"] for book in owned}
     aliases = instrument_aliases(user_id, identifier, books)
     names = sorted(aliases)
     with db_connect() as db:
         for source, table, owners in (("real", "real_trades", [user_id]), ("virtual", "paper_trades", books)):
-            for row in db.execute(f"SELECT side,shares,price,currency,original_price,fx_rate,recorded_at,group_name AS grp FROM {table} "
+            for row in db.execute(f"SELECT user_id AS owner,side,shares,price,currency,original_price,fx_rate,recorded_at,group_name AS grp FROM {table} "
                                   f"WHERE user_id IN ({','.join('?' * len(owners))}) AND UPPER(identifier) IN ({','.join('?' * len(names))}) "
                                   "AND side IN ('buy','sell') ORDER BY recorded_at", (*owners, *names)):
                 original = row["original_price"] if row["original_price"] is not None else row["price"]
                 trades.append({"source": source, "side": row["side"], "time": row["recorded_at"] // 1000, "shares": row["shares"],
-                               "price": original, "currency": row["currency"] or "EUR", "priceEur": row["price"], "group": row["grp"]})
+                               "price": original, "currency": row["currency"] or "EUR", "priceEur": row["price"], "group": row["grp"],
+                               "portfolio": book_names.get(row["owner"]) if source == "virtual" else None})
     def average(source, positions, shares_key, price_key, currency_key):
         rows = [(p[shares_key], p[price_key], p[currency_key]) for p in positions if p.get(price_key) and p.get(shares_key, 0) > 0 and p.get(currency_key)]
         if not rows:

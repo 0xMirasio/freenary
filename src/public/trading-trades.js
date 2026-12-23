@@ -128,6 +128,7 @@ export function mountTrades({ chart, series, host, button, pruButton, pruSelect,
       ['Quantité', String(Math.round(trade.shares * 1e6) / 1e6)],
       ['Montant', formatMoney(trade.price * trade.shares, trade.currency)]
     ];
+    if (trade.portfolio) rows.push(['Portefeuille', trade.portfolio]);
     if (trade.group) rows.push(['Enveloppe', trade.group]);
     popup.replaceChildren();
     const title = document.createElement('strong');

@@ -2,7 +2,7 @@ const cv = name => (window.cssVar ? window.cssVar(name) : '') || '#888';
 import { mountPrivateToggle, mountPrivateTab } from '/private-assets.js?v=20261221-v159';
 import { mountPortfolioPerformance, adjustForDeposits } from '/portfolio-performance.js?v=20261220-v155';
 import { mountPerformanceCharts, mountEnvelopeChart, drawLines } from '/perf-charts.js?v=20261223-v160';
-import { mountTreemap } from '/treemap.js?v=20261223-v160';
+import { mountTreemap } from '/treemap.js?v=20261223-v162';
 import { createPositionTable } from '/positions.js?v=20261221-v159';
 import { formatNativePrice } from '/quotes.js?v=20261202-shared-performance';
 import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=20261220-v156';
@@ -500,7 +500,7 @@ if($('#bookCreateForm')) {
   $('#positionSaleMode').addEventListener('change',updateSaleMode);
   $('#deletePositionLine').addEventListener('click',event=>{
     const position=selectedPosition;
-    if(!position||!window.confirm(`Supprimer la ligne « ${position.name} » (${position.group}) ? À utiliser pour une erreur de saisie : la ligne, ses achats et son historique sont effacés, et l’argent de ces achats revient dans les liquidités. Pour une vraie vente, utilisez « Supprimer / vendre ».`))return;
+    if(!position||!window.confirm(`Supprimer la ligne « ${position.name} » (${position.group}) ? Les liquidités ne sont pas modifiées. Pour une vraie vente, utilisez « Supprimer / vendre ».`))return;
     action(event.currentTarget,async()=>{
       try{await api('/api/virtual/position/delete',{identifier:position.identifier,group:position.group,confirmed:true});$('#positionDialog').close();await load();message('Ligne supprimée.');}
       catch(error){$('#positionError').textContent=error.message;}

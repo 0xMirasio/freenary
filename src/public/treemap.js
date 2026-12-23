@@ -10,6 +10,14 @@ const decimal = new Intl.NumberFormat(LOCALE_, { maximumFractionDigits: 2 });
 const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const signed = (value, unit) => `${value >= 0 ? '+' : '−'}${unit === 'eur' ? euro.format(Math.abs(value)) : decimal.format(Math.abs(value)) + ' %'}`;
 
+/** A readable short name: the company without its legal suffixes. */
+export function shortName(name) {
+  let short = String(name || '').trim();
+  const suffix = /[\s,]+(Inc|Corporation|Corp|Company|Co|Limited|Ltd|Holdings?|N\.V|S\.A|S\.E|SE|SA|AG|PLC|PBC|Class [A-C])\.?$/i;
+  while (suffix.test(short)) short = short.replace(suffix, '').trim();
+  return short || String(name || '');
+}
+
 export const TREEMAP_PERIODS = { '1d': '1J', '7d': '7J', '1m': '1M', '3m': '3M', '1y': '1A', all: 'TOUT' };
 
 /** One entry per holding (same identifier merged across envelopes): {id, name, label, amount, percent}.
@@ -29,8 +37,8 @@ export function holdingPerformance(assets, range) {
     }
     if (!Number.isFinite(amount) || !Number.isFinite(base)) { missing++; continue; }
     const id = asset.id || asset.identifier;
-    const ticker = asset.isPrivate || !asset.symbol || asset.symbol === '—' ? asset.name || id : asset.symbol;
-    const group = groups.get(id) || { id, name: asset.name || id, label: ticker, amount: 0, base: 0 };
+    const name = asset.name || id;
+    const group = groups.get(id) || { id, name, label: shortName(name), logo: asset.isPrivate ? '' : `/icons/${encodeURIComponent(id)}.png`, amount: 0, base: 0 };
     group.amount += amount;
     group.base += base;
     groups.set(id, group);
@@ -88,8 +96,11 @@ export function mountTreemap(container, { viewKey = `${page}.treemap` } = {}) {
     map.innerHTML = boxes.map(({ x, y, w, h, item }) => {
       const share = item.size / total * 100;
       const title = `${item.name}\n${signed(item.amount, 'eur')} · ${signed(item.percent, 'pct')}\n${decimal.format(share)} % du mouvement`;
-      const size = Math.max(9, Math.min(17, Math.min(w / 6.5, h / 3)));
-      const text = w >= 34 && h >= 22 ? `<strong>${escape(item.label)}</strong>${h >= 38 && w >= 46 ? `<span>${escape(signed(item.value, unit))}</span>` : ''}` : '';
+      const size = Math.max(9, Math.min(15, Math.min(w / 7, h / 4.2)));
+      const logo = item.logo && w >= 30 && h >= 30 ? `<img class="treemap-logo" src="${item.logo}" alt="" onerror="this.remove()">` : '';
+      const named = w >= 44 && h >= (logo ? 52 : 22) ? `<strong>${escape(item.label)}</strong>` : '';
+      const figure = named && h >= (logo ? 68 : 38) ? `<span>${escape(signed(item.value, unit))}</span>` : '';
+      const text = logo + named + figure;
       return `<div class="treemap-cell ${item.value >= 0 ? 'up' : 'down'}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;font-size:${size.toFixed(1)}px" title="${escape(title)}">${text}</div>`;
     }).join('') || '<p class="muted treemap-empty">Aucune variation sur cette période.</p>';
   }

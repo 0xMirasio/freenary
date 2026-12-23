@@ -1,6 +1,6 @@
 import { mountPortfolioPerformance } from '/portfolio-performance.js?v=20261220-v155';
 import { mountPerformanceCharts, mountEnvelopeChart } from '/perf-charts.js?v=20261223-v160';
-import { mountTreemap } from '/treemap.js?v=20261223-v160';
+import { mountTreemap } from '/treemap.js?v=20261223-v162';
 import { createPositionTable } from '/positions.js?v=20261221-v159';
 import { mountPrivateToggle, mountPrivateTab } from '/private-assets.js?v=20261221-v159';
 import { nativePriceOnlyMarkup } from '/quotes.js?v=20261202-shared-performance';
@@ -216,7 +216,7 @@ function setEditCurrency() {
 let editedAsset=null;
 $('#deleteRealLine').addEventListener('click',async()=>{
   const asset=editedAsset;
-  if(!asset||!window.confirm(`Supprimer la ligne « ${asset.name} » (${asset.group}) ? À utiliser pour une erreur de saisie : la ligne, ses achats et son historique sont effacés, et l’argent de ces achats revient dans les liquidités. Pour une vraie vente, utilisez « Vendre ».`))return;
+  if(!asset||!window.confirm(`Supprimer la ligne « ${asset.name} » (${asset.group}) ? Les liquidités ne sont pas modifiées. Pour une vraie vente, utilisez « Vendre ».`))return;
   try{await postPortfolio('/api/portfolio/position/delete',{identifier:asset.id,group:asset.group,confirmed:true});$('#realEditDialog').close();toast('Ligne supprimée');}
   catch(error){$('#realEditError').textContent=error.message;}
 });

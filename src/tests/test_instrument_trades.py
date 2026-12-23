@@ -36,6 +36,8 @@ class InstrumentTradeTests(unittest.TestCase):
             trades = server.trading_transactions(2, asked)['transactions']
             self.assertEqual(sorted((t['source'], t['shares']) for t in trades), [('real', 6), ('virtual', 1), ('virtual', 1)])
         self.assertEqual(len(server.trading_transactions(2, 'AMD')['transactions']), 1)
+        named = sorted(t['portfolio'] for t in server.trading_transactions(2, 'NVDA')['transactions'] if t['source'] == 'virtual')
+        self.assertEqual(named, ['A', 'B'])  # the popup says which virtual portfolio bought
         cost = next(c for c in server.trading_transactions(2, 'NVDA')['pru'] if c['source'] == 'virtual')
         self.assertEqual(cost['shares'], 2)  # both virtual portfolios
 

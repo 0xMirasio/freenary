@@ -156,3 +156,10 @@ recorded under the ISIN while the chart is the ticker (or the reverse), and for 
 its history are erased and the money of its purchases returns to the envelope (a line with sales must be sold
 instead). Fix: a ticker without exchange suffix now resolves to that ticker ("LQQ" → LQQ.PA), not to the first search
 hit (LQQ3.L, a 3x product quoted in pence, which had inflated the portfolio by about 92 000 €).
+
+## 1.6.2
+
+"Supprimer la ligne" no longer gives any cash back. A line created the same day (typing mistake) also loses its
+operations and graph points; an older line keeps its journal and past history. "Performance par action" is a centred
+square map with logos and company names instead of tickers or fund codes. The TradingView details of a virtual
+operation name its virtual portfolio.

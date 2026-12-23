@@ -621,6 +621,7 @@ export const EN = {
 "Supprimer la ligne": "Delete the line",
 "Ligne supprimée": "Line deleted",
 "Ligne supprimée.": "Line deleted.",
+"Portefeuille": "Portfolio",
 };
 
 const D = '(.+?)';

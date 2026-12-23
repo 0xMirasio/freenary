@@ -4,7 +4,7 @@ import {
 import { getView, setView } from '/ui-state.js?v=20261220-v150';
 import { calculateTrend, trendLines } from './trading-indicators.js?v=20261202-archive';
 import { mountWatchlist } from './trading-watchlist.js?v=20261202-workspace';
-import { mountTrades } from './trading-trades.js?v=20261223-v160';
+import { mountTrades } from './trading-trades.js?v=20261223-v162';
 import { mountResistance } from './trading-drawings.js?v=20261202-delete';
 
 const $ = selector => document.querySelector(selector);
