@@ -1,4 +1,4 @@
-import { mountTabs } from '/tabs.js?v=20261224-v175';
+import { mountTabs } from '/tabs.js?v=20261224-v176';
 import { getView, setView } from '/ui-state.js?v=20261220-v150';
 const $ = selector => document.querySelector(selector);
 const dateFormat = new Intl.DateTimeFormat((globalThis.LOCALE||'fr-FR'), { dateStyle: 'medium', timeStyle: 'short' });

@@ -234,3 +234,7 @@ Sections have icons; on a phone they are a bar at the bottom, above the main one
 News: each story is a card (logo, share name, relative date, bullish / neutral / bearish badge, importance dots) with the
 text folded under "Lire la suite"; two columns on a computer, an opened story takes the full width. The two sections have
 icons and form the bottom bar on a phone.
+
+## 1.7.6
+
+"Gestion" and "Générer tâches planifiées" have a toothed-wheel icon (the former one looked like a sun).
