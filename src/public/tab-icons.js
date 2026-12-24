@@ -6,6 +6,8 @@ const ICONS = {
   operation: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
   dividends: '<circle cx="12" cy="7" r="4"/><path d="M12 5.5v3M3 16h3l4 1h4a1.5 1.5 0 0 1 0 3h-4M14 17l5-2a1.5 1.5 0 0 1 1 3l-7 3-7-2H3"/>',
   review: '<path d="M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM4 18h15M9 8h6M9 12h6"/>',
+  feed: '<path d="M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM4 18h15M9 8h6M9 12h6"/>',
+  setup: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9L7 7M17 17l2.100 2.100M19.100 4.900L17 7M7 17l-2.100 2.100"/>',
   manage: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9L7 7M17 17l2.100 2.100M19.100 4.900L17 7M7 17l-2.100 2.100"/>'
 };
 

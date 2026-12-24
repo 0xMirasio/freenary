@@ -1,4 +1,4 @@
-import { mountTabs } from '/tabs.js?v=20261220-v150';
+import { mountTabs } from '/tabs.js?v=20261224-v175';
 import { getView, setView } from '/ui-state.js?v=20261220-v150';
 const $ = selector => document.querySelector(selector);
 const dateFormat = new Intl.DateTimeFormat((globalThis.LOCALE||'fr-FR'), { dateStyle: 'medium', timeStyle: 'short' });
@@ -124,28 +124,81 @@ function pagination(page, pages) {
   add('→', Math.min(pages, page + 1), { disabled: page === pages });
 }
 
+const DAY_MS = 86400000;
+const timeFormat = new Intl.DateTimeFormat((globalThis.LOCALE||'fr-FR'), { timeStyle: 'short' });
+function when(seconds) {
+  const date = new Date(seconds * 1000), today = new Date();
+  const days = Math.round((new Date(today.toDateString()) - new Date(date.toDateString())) / DAY_MS);
+  if (days === 0) return `Aujourd’hui · ${timeFormat.format(date)}`;
+  if (days === 1) return `Hier · ${timeFormat.format(date)}`;
+  return dateFormat.format(date);
+}
+
+const opened = new Set();
+/* One story: who it is about, how it weighs, its title, then the text folded until asked for. */
+function articleCard(article, name) {
+  const sentiment = ['bullish', 'bearish'].includes(article.sentiment) ? article.sentiment : 'neutral';
+  const score = Math.min(5, Math.max(1, Number(article.score) || 3));
+  const card = node('article', null, `news-item news-${sentiment} news-score-${score}`);
+
+  const logo = node('span', article.identifier.slice(0, 3), 'news-logo'), image = node('img');
+  image.alt = ''; image.loading = 'lazy'; image.addEventListener('error', () => image.remove(), { once: true });
+  image.src = '/icons/' + encodeURIComponent(article.identifier) + '.png'; logo.append(image);
+  const who = node('div', null, 'news-who');
+  who.append(node('strong', name || article.identifier), node('small', [name ? article.identifier : '', when(article.createdAt)].filter(Boolean).join(' · ')));
+  const head = node('header', null, 'news-head');
+  head.append(logo, who, node('span', { bullish: '▲ Bullish', neutral: '● Neutre', bearish: '▼ Bearish' }[sentiment], 'news-sentiment'));
+
+  const body = renderMarkdown(article.content);
+  const weight = node('span', null, 'news-weight');
+  weight.title = `Importance ${score}/5`; weight.setAttribute('role', 'img'); weight.setAttribute('aria-label', weight.title);
+  for (let dot = 1; dot <= 5; dot++) weight.append(node('i', null, dot <= score ? 'on' : ''));
+  const more = node('button', null, 'news-more'); more.type = 'button';
+  const paint = () => {
+    const open = opened.has(article.id);
+    card.classList.toggle('open', open);
+    more.textContent = open ? 'Réduire' : 'Lire la suite';
+    more.setAttribute('aria-expanded', String(open));
+  };
+  more.addEventListener('click', () => {
+    if (opened.has(article.id)) opened.delete(article.id); else opened.add(article.id);
+    paint();
+    if (!opened.has(article.id) && card.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start' });
+  });
+  const remove = node('button', null, 'news-delete'); remove.type = 'button'; remove.title = 'Supprimer'; remove.setAttribute('aria-label', 'Supprimer');
+  remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>';
+  remove.addEventListener('click', async () => {
+    if (!confirm('Supprimer cette actualité ?')) return;
+    try { await api('/api/news/delete-article', { id: article.id }); await Promise.all([loadArticles(), loadConfig()]); } catch (error) { message(error.message, true); }
+  });
+  const foot = node('footer', null, 'news-foot');
+  foot.append(weight, node('span', article.source, 'news-source'), more, remove);
+  card.append(head, node('h3', article.title), body, foot);
+  paint();
+  return card;
+}
+
+/* A short text is shown whole: no fold, no button. */
+function fitCards() {
+  for (const card of document.querySelectorAll('.news-item:not(.open)')) {
+    const body = card.querySelector('.news-body');
+    if (!body.clientHeight) continue;
+    const short = body.scrollHeight <= body.clientHeight + 4;
+    card.classList.toggle('whole', short);
+    card.querySelector('.news-more').hidden = short;
+  }
+}
+window.addEventListener('resize', fitCards);
+
 async function loadArticles() {
   const query = `?page=${state.page}${state.filter ? '&identifier=' + encodeURIComponent(state.filter) : ''}`;
   const data = await api('/api/news' + query);
   state.page = data.page;
   const list = $('#newsList'); list.replaceChildren();
   if (!data.articles.length) list.append(node('p', 'Aucune actualité reçue pour le moment. Ouvrez l’onglet « Générer tâches planifiées » pour alimenter ce flux.', 'muted'));
-  for (const article of data.articles) {
-    const sentiment = ['bullish', 'bearish'].includes(article.sentiment) ? article.sentiment : 'neutral';
-    const score = Math.min(5, Math.max(1, Number(article.score) || 3));
-    const item = node('article', null, `news-item news-${sentiment} news-score-${score}`), meta = node('div', null, 'news-meta');
-    const remove = node('button', 'Supprimer', 'news-delete'); remove.type = 'button';
-    remove.addEventListener('click', async () => {
-      if (!confirm('Supprimer cette actualité ?')) return;
-      try { await api('/api/news/delete-article', { id: article.id }); await Promise.all([loadArticles(), loadConfig()]); } catch (error) { message(error.message, true); }
-    });
-    const label = { bullish: '▲ Bullish', neutral: '● Neutre', bearish: '▼ Bearish' }[sentiment];
-    meta.append(node('span', article.identifier, 'news-tag'), node('span', label, 'news-sentiment'), node('span', dateFormat.format(new Date(article.createdAt * 1000))), node('span', '· ' + article.source), remove);
-    const heading = node('h3'), stars = node('span', '★'.repeat(score) + '☆'.repeat(5 - score), 'news-stars');
-    stars.title = `Importance ${score}/5`; stars.setAttribute('aria-label', stars.title);
-    heading.append(stars, document.createTextNode(' ' + article.title));
-    item.append(meta, heading, renderMarkdown(article.content)); list.append(item);
-  }
+  const names = new Map((state.config?.instruments || []).map(item => [item.identifier, item.name]));
+  for (const article of data.articles) list.append(articleCard(article, names.get(article.identifier)));
+  fitCards();
   pagination(data.page, data.pages);
 }
 

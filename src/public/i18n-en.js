@@ -634,6 +634,10 @@ export const EN = {
 "prémarché": "pre-market",
 "postmarché": "post-market",
 "Cours": "Price",
+"Lire la suite": "Read more",
+"Réduire": "Show less",
+"Aujourd’hui": "Today",
+"Hier": "Yesterday",
 };
 
 const D = '(.+?)';

@@ -1,5 +1,5 @@
 import { getView, setView, page } from '/ui-state.js?v=20261220-v150';
-import { addTabIcon } from '/tab-icons.js?v=20261224-v174';
+import { addTabIcon } from '/tab-icons.js?v=20261224-v175';
 /* Tab bar shared by the real, virtual and news pages. Panels are [data-tab-panel] elements; the choice is kept in the URL hash. */
 export function mountTabs(bar, { initial, onChange } = {}) {
   const buttons = [...bar.querySelectorAll('[data-tab]')];

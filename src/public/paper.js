@@ -7,7 +7,7 @@ import { createPositionTable } from '/positions.js?v=20261221-v159';
 import { formatNativePrice } from '/quotes.js?v=20261202-shared-performance';
 import { performanceSummary, renderPerformanceSummary } from '/stats.js?v=20261220-v156';
 import { aggregate, compactEuro, mountAllocation } from '/allocation.js?v=20261203-v120';
-import { mountTabs } from '/tabs.js?v=20261224-v174';
+import { mountTabs } from '/tabs.js?v=20261224-v175';
 import { comparisonPeriods, comparisonSeriesForPeriod } from '/comparison.js?v=20261220-v140';
 
 import { getView, setView } from '/ui-state.js?v=20261220-v150';

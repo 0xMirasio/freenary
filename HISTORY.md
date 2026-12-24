@@ -228,3 +228,9 @@ change ("at close" or "live") and the pre/post-market line. On a phone the list 
 chart in a sheet that is pulled down to close, with periods and tools grouped under the chart. A row is moved by its
 logo so that the list scrolls under the finger.
 Sections have icons; on a phone they are a bar at the bottom, above the main one. "ISIN privés" is now part of "Gestion".
+
+## 1.7.5
+
+News: each story is a card (logo, share name, relative date, bullish / neutral / bearish badge, importance dots) with the
+text folded under "Lire la suite"; two columns on a computer, an opened story takes the full width. The two sections have
+icons and form the bottom bar on a phone.
