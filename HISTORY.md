@@ -208,3 +208,9 @@ Phone version (the computer site is unchanged: it only applies to touch screens 
 bar, safe areas for the notch and the home bar, tables shown as cards, dialogs as bottom sheets, 16 px fields so iOS does
 not zoom on them, a tall price chart on TradingView, portrait and landscape layouts, and the version next to the logo.
 Checked in Chromium at 320 to 430 px wide and in landscape, with simulated safe areas; not on a real iPhone.
+
+## 1.7.2
+
+Phone: the TradingView toolbar wraps so that no tool is off screen, the chart takes the remaining height, and the header
+stays below the notch. Added to the home screen, Freenary now stays in app mode when changing page (web app manifest):
+remove the old home-screen icon and add it again for this to apply.

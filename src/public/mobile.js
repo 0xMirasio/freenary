@@ -32,8 +32,23 @@ function labelTable(table) {
   }
 }
 
+// Home-screen app: keep the status bar in the colour of the chosen theme, and keep links inside the app
+// (iOS opens a plain link in a browser view with its address bar when the icon was added without a manifest).
+function appMode() {
+  const paper = getComputedStyle(document.documentElement).getPropertyValue('--paper').trim();
+  if (paper) for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
+  if (!navigator.standalone && !matchMedia('(display-mode: standalone)').matches) return;
+  document.addEventListener('click', event => {
+    const link = event.target.closest?.('a[href]');
+    if (!link || event.defaultPrevented || link.target || link.hasAttribute('download') || link.origin !== location.origin || link.pathname.startsWith('/api/')) return;
+    event.preventDefault();
+    if (link.href !== location.href) location.assign(link.href);
+  });
+}
+
 function start() {
   addIcons();
+  appMode();
   let queued = false;
   const paint = () => { queued = false; document.querySelectorAll('table').forEach(labelTable); };
   const queue = () => { if (!queued) { queued = true; requestAnimationFrame(paint); } };

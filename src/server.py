@@ -1621,6 +1621,8 @@ SITE_ICONS = {"/logo.svg": "logo.svg", "/apple-touch-icon.png": "apple-touch-ico
 
 
 class Handler(SimpleHTTPRequestHandler):
+    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".webmanifest": "application/manifest+json"}
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(PUBLIC), **kwargs)
 

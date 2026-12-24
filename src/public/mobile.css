@@ -4,6 +4,7 @@
   :root { --sat: env(safe-area-inset-top, 0px); --sar: env(safe-area-inset-right, 0px); --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px);
     --gutter: 12px; --bar: 56px; --head: 52px; }
   html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  /* clip, not hidden: a hidden overflow would stop the header and tabs from sticking */
   html, body { overflow-x: clip; }
   body { padding-bottom: calc(var(--bar) + var(--sab)); -webkit-tap-highlight-color: transparent; }
   a, button, summary, label { touch-action: manipulation; }
@@ -69,7 +70,6 @@
   body [data-tab-panel="operation"] .trade-card form > * { grid-column: span 6 !important; }
   body [data-tab-panel="operation"] .trade-card form > button[type="submit"] { justify-self: stretch; height: 46px; font-size: 15px; }
   body [data-tab-panel="operation"] .quote-input .soft-button { height: 44px; }
-  body .market-controls select { min-height: 36px; }
 
   /* tables become cards; mobile.js copies each column title into data-label */
   body .table-wrap, body table.m-cards { overflow: visible; min-width: 0 !important; width: 100%; }
@@ -115,15 +115,20 @@
   body .shell-toast { bottom: calc(var(--bar) + var(--sab) + 12px); }
 
   /* trading: a tall chart, then the watch list */
-  html:has(body.trading-page), body.trading-page { overflow-x: hidden; overflow-y: visible; height: auto; }
-  body.trading-page { overflow-y: visible; }
+  html:has(body.trading-page), body.trading-page { overflow: visible; overflow-x: clip; height: auto; }
   body.trading-page main { display: block; height: auto; max-height: none; padding-top: 8px; }
   body.trading-page .market-grid { display: flex; flex-direction: column; gap: 10px; height: auto; max-height: none; min-height: 0; }
-  body.trading-page .market-chart { flex: none; width: 100%; min-width: 0; height: calc(100dvh - var(--head) - var(--sat) - var(--bar) - var(--sab) - 20px); min-height: 460px; }
+  body.trading-page .market-chart { flex: none; width: 100%; min-width: 0; height: auto; min-height: 0; grid-template-rows: auto auto auto auto; }
+  body.trading-page .market-plot { height: calc(100dvh - var(--sat) - var(--sab) - var(--bar) - 290px); min-height: 300px; }
   body.trading-page .market-watch { width: 100%; height: auto; max-height: none; }
-  body.trading-page .market-controls { position: relative; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 8px; }
-  body.trading-page .market-controls > * { flex: none; flex-wrap: nowrap; }
-  body.trading-page .market-buttons button { min-height: 34px; }
+  /* every tool stays on screen: the toolbar wraps instead of scrolling sideways */
+  body.trading-page .market-controls { flex-wrap: wrap; gap: 4px; padding: 4px 6px; }
+  body.trading-page .market-controls > .market-buttons { flex: 1 1 100%; min-width: 0; flex-wrap: wrap; justify-content: space-between; gap: 4px; }
+  body.trading-page .market-buttons button { min-height: 34px; padding-inline: 8px; }
+  body.trading-page .market-buttons select { min-height: 34px; flex: 1 1 130px; min-width: 0; }
+  body.trading-page .market-header { min-height: 0; padding-block: 8px; }
+  body.trading-page .market-footer { flex-wrap: wrap; padding-block: 4px; font-size: 10px; gap: 2px 8px; }
+  body.trading-page .market-trend-legend:not([hidden]), body.trading-page .market-readout { font-size: 9px; line-height: 1.35; }
   body.trading-page .watch-scroll { max-height: none; overflow-x: hidden; }
 
   body.trading-page .market-grid > * { min-width: 0; max-width: 100%; }
@@ -152,5 +157,10 @@
   body .view-tabs { position: static; }
   body .account-kpis.account-gains { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   body .topbar { position: relative; padding-top: calc(var(--sat) + 4px); padding-bottom: 4px; }
-  body.trading-page .market-chart { height: calc(100dvh - var(--bar) - var(--sab) - 8px); min-height: 280px; }
+  body.trading-page .market-plot { height: calc(100dvh - var(--bar) - var(--sab) - 110px); min-height: 220px; }
+  body.trading-page .market-controls > .market-buttons { flex: 0 1 auto; }
+}
+
+@media (pointer: coarse) and (max-width: 600px), (pointer: coarse) and (max-height: 500px) {
+  @view-transition { navigation: auto; }
 }
