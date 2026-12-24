@@ -293,3 +293,5 @@ table:has(#privateRows) th:first-child,#privateRows td:first-child{text-align:le
 .portfolio-pages .page-heading .muted{margin:0}
 .portfolio-pages .page-heading .eyebrow{margin-bottom:4px}
 .portfolio-pages .view-tabs{margin-bottom:14px}
+/* v1.7.3: the candle logo replaces the letter */
+img.brand-mark,.auth-brand img.brand-mark{display:block;width:34px;height:34px;flex:none;background:none;border-radius:8px}

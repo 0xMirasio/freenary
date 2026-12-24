@@ -143,6 +143,7 @@
   body.auth-page main.auth-layout { display: block; width: 100%; padding: 0; }
   body.auth-page .auth-story { display: none; }
   body.auth-page .auth-panel { min-height: 100dvh; padding: calc(var(--sat) + 64px) calc(20px + var(--sar)) 24px calc(20px + var(--sal)); }
+  body.auth-page .auth-box::before { content: ''; display: block; width: 76px; height: 76px; margin: 0 auto 22px; background: url(/logo.svg) center / contain no-repeat; }
   body.auth-page .auth-tools { top: calc(var(--sat) + 10px) !important; right: calc(12px + var(--sar)) !important; }
 }
 

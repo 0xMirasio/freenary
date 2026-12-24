@@ -214,3 +214,8 @@ Checked in Chromium at 320 to 430 px wide and in landscape, with simulated safe 
 Phone: the TradingView toolbar wraps so that no tool is off screen, the chart takes the remaining height, and the header
 stays below the notch. Added to the home screen, Freenary now stays in app mode when changing page (web app manifest):
 remove the old home-screen icon and add it again for this to apply.
+
+## 1.7.3
+
+The green candlestick logo replaces the "F" in the header and appears on the phone sign-in page. The home-screen icon
+addresses change so that iOS drops the cached image.
