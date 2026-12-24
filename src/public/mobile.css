@@ -182,11 +182,12 @@
   body.trading-page .market-quote .market-last strong { font-size: 34px; }
   body.trading-page .sheet-close { position: absolute; top: 20px; right: calc(12px + var(--sar)); width: 36px; height: 36px; border: 0; border-radius: 50%; background: var(--s2); color: var(--ink); font-size: 20px; line-height: 1; }
   body.trading-page .market-plot { order: 2; flex: 1 1 auto; min-height: 160px; }
+  body.trading-page #marketCanvas { touch-action: none; }
+  html:has(body.trading-page.sheet-open) { overflow: hidden; overscroll-behavior: none; }
   body.trading-page .market-controls { order: 3; flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px 10px; border: 0; border-top: 1px solid var(--line); }
   body.trading-page .market-controls > .market-buttons { flex: none; flex-wrap: wrap; justify-content: flex-start; gap: 4px; max-width: 100%; }
   body.trading-page .market-buttons button { min-height: 34px; min-width: 38px; padding: 0 10px; font-size: 13px; }
   body.trading-page .market-buttons select { min-height: 34px; padding: 0 6px; }
-  body.trading-page .market-footer { order: 4; flex: none; min-height: 0; flex-wrap: wrap; gap: 0 8px; padding: 3px 12px; font-size: 9px; }
   body.trading-page .market-trend-legend:not([hidden]), body.trading-page .market-readout { font-size: 9px; line-height: 1.35; }
   body.trading-page .market-overlay { left: 70px; }
 
@@ -215,7 +216,7 @@
   body.trading-page .market-quote .market-last strong { font-size: 20px; }
   body.trading-page .market-plot { min-height: 100px; }
   body.trading-page .market-controls { flex-direction: row; flex-wrap: wrap; padding-block: 3px; }
-  body.trading-page .market-footer, body.trading-page #marketSession small { display: none; }
+  body.trading-page #marketSession small { display: none; }
 }
 
 @media (pointer: coarse) and (max-width: 600px), (pointer: coarse) and (max-height: 500px) {

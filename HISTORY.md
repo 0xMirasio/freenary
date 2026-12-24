@@ -238,3 +238,10 @@ icons and form the bottom bar on a phone.
 ## 1.7.6
 
 "Gestion" and "Générer tâches planifiées" have a toothed-wheel icon (the former one looked like a sun).
+
+## 1.7.7
+
+Pre-market and post-market prices are read from Yahoo's quote feed: the chart feed did not carry the current
+pre-market, so the line was missing. After the post-market the last price stays until the next pre-market.
+On a phone the price axis of a chart can be dragged with a finger: nothing scrolls behind the open sheet.
+The notes under the chart are gone; the chart library's credit, which its licence asks for, is in the account menu.

@@ -20,6 +20,7 @@ from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.error import HTTPError
 from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
 from account import SCHEMA as ACCOUNT_SCHEMA, AccountService, migrate as migrate_account
 from news import SCHEMA as NEWS_SCHEMA, NewsService, migrate as migrate_news
@@ -170,20 +171,33 @@ def yahoo_search(identifier):
     return [item for item in quotes if item.get("symbol") and item.get("quoteType") in {"EQUITY", "ETF", "MUTUALFUND"}]
 
 
-def yahoo_summary(symbol, modules):
+def yahoo_session_get(url):
+    """GET a Yahoo endpoint that wants the session cookie and its crumb."""
     global YAHOO_CRUMB
-    if not YAHOO_CRUMB:
+    agent = {"User-Agent": "Mozilla/5.0"}  # the crumb is plain text: asking for JSON gets a 406
+    for attempt in (1, 2):
         with YAHOO_LOCK:
             if not YAHOO_CRUMB:
-                request = Request("https://query1.finance.yahoo.com/v1/test/getcrumb", headers={"User-Agent": "Mozilla/5.0"})
+                try:
+                    YAHOO_OPENER.open(Request("https://fc.yahoo.com", headers=agent), timeout=8).close()
+                except HTTPError:
+                    pass  # this page answers 404 and sets the cookie all the same
+                request = Request("https://query1.finance.yahoo.com/v1/test/getcrumb", headers=agent)
                 with YAHOO_OPENER.open(request, timeout=8) as response:
                     YAHOO_CRUMB = response.read().decode().strip()
-    url = ("https://query1.finance.yahoo.com/v10/finance/quoteSummary/" + quote(symbol, safe="")
-           + "?modules=" + quote(modules) + "&crumb=" + quote(YAHOO_CRUMB))
-    request = Request(url, headers={"User-Agent": "Mozilla/5.0 Freenary/2.0", "Accept": "application/json"})
-    with YAHOO_OPENER.open(request, timeout=8) as response:
-        payload = json.load(response)
-    return ((payload.get("quoteSummary") or {}).get("result") or [{}])[0]
+            crumb = YAHOO_CRUMB
+        try:
+            with YAHOO_OPENER.open(Request(url + "&crumb=" + quote(crumb), headers=agent), timeout=8) as response:
+                return json.load(response)
+        except HTTPError as error:
+            if error.code != 401 or attempt == 2:
+                raise
+            YAHOO_CRUMB = None  # the session expired: open a new one
+
+
+def yahoo_quotes(symbols):
+    payload = yahoo_session_get("https://query1.finance.yahoo.com/v7/finance/quote?symbols=" + quote(",".join(symbols), safe=","))
+    return (payload.get("quoteResponse") or {}).get("result") or []
 
 
 def future_dividend(identifier, symbol, market):
@@ -1347,6 +1361,7 @@ trading_service = TradingService(
     lambda identifier: resolve_asset(clean_row({"identifier": identifier})).get("symbol") or identifier,
     trading_market,
     lambda identifier, symbol: ensure_icon(identifier, symbol, ICON_DOMAINS.get(identifier, "")),
+    yahoo_quotes,
 )
 
 

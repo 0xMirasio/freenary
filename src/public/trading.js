@@ -62,7 +62,9 @@ const chart = createChart(chartHost, {
     lockVisibleTimeRangeOnResize: true, tickMarkFormatter: formatTick
   },
   localization: { locale: (globalThis.LOCALE||'fr-FR'), timeFormatter: time => formatTime(time, true, candlesByTime.get(time)?.resolution) },
-  handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+  // On a phone the chart sits in a sheet that does not scroll: a vertical drag belongs to the price scale.
+  handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true,
+    vertTouchDrag: matchMedia('(pointer: coarse) and (max-width: 600px), (pointer: coarse) and (max-height: 500px)').matches },
   handleScale: {
     axisPressedMouseMove: { time: true, price: true },
     axisDoubleClickReset: { time: true, price: true },
@@ -305,10 +307,7 @@ async function select(identifier, preserveView = false) {
       for (const key of ['symbol', 'name', 'price', 'currency', 'change', 'changePercent', 'asOf', 'exchange']) {
         if (result[key] != null) item[key] = result[key];
       }
-      const session = result.extendedQuote, now = Date.now() / 1000;
-      const current = session && session.start <= now && now < session.end && now - session.time < 7200;
-      Object.assign(item, current ? { pmPhase: session.phase, pmPercent: session.percent, pmPrice: session.price, pmChange: session.change }
-        : { pmPhase: null, pmPercent: null, pmPrice: null, pmChange: null });
+      for (const key of ['pmPhase', 'pmPercent', 'pmPrice', 'pmChange']) item[key] = result[key] ?? null;
     }
     replaceCandles(result, preserveView);
     $('#marketStatus').textContent = candles.length ? '' : 'Historique indisponible pour cette période et cet instrument.';
@@ -409,15 +408,6 @@ function renderHeader() {
     session.append(move, el('small', item.pmPhase === 'pre' ? 'prémarché' : 'postmarché'));
   }
   $('#marketExtended').hidden = !data?.hasExtended;
-  const notes = [];
-  if (candles.length) {
-    notes.push(data.interval === '1h' ? 'Bougies horaires' : 'Bougies journalières');
-    if (data.stale) notes.push('Historique en cache');
-    if (data.dailyPrefix) notes.push('Les bougies les plus anciennes sont journalières');
-    if (data.hasExtended && extended) notes.push('Pré : violet · Post : ocre');
-    if (data.asOf) notes.push(`Dernier cours régulier ${formatTime(data.asOf)}`);
-  }
-  $('#marketResolution').textContent = notes.join(' · ');
   renderReadout(candles.at(-1));
 }
 function renderReadout(bar) {

@@ -60,6 +60,8 @@ function chartSheet() {
     if (event.target.closest('tr[data-node^="tracker:"]')) open();
   });
   close.addEventListener('click', shut);
+  // Everything fits in the sheet: no touch on it may scroll the page underneath.
+  chart.addEventListener('touchmove', event => { if (event.cancelable) event.preventDefault(); }, { passive: false });
   // The sheet follows the finger; a long or quick pull closes it, a short one springs back.
   let pull = null;
   const header = chart.querySelector('.market-header');

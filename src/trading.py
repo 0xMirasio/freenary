@@ -82,7 +82,24 @@ def extended_quote(bars, meta, now):
             "price": last[4], "change": last[4] - reference}
 
 
+def session_quote(row):
+    """Pre or post-market price of a Yahoo quote; nothing while the session is running."""
+    state = row.get("marketState") or ""
+    if state == "PRE":
+        phase = "pre"
+    elif state == "REGULAR":
+        return None
+    else:
+        phase = "post"  # after the close, and through the night until the next pre-market
+    price, change, percent = (row.get(phase + "Market" + key) for key in ("Price", "Change", "ChangePercent"))
+    if price is None or change is None or percent is None:
+        return None
+    digits = 2 if abs(price) >= 1 else 4  # Yahoo sends binary noise: 156.93550109
+    return {"phase": phase, "price": round(price, digits), "change": round(change, digits), "percent": percent}
+
+
 LIVE_REFRESH = 60  # seconds between provider calls while a market is trading
+QUOTE_TTL = 900  # an older pre/post-market quote is no longer shown
 
 
 def market_is_live(bars, now):
@@ -164,7 +181,7 @@ def session_change(bars, metadata):
 
 
 class TradingService:
-    def __init__(self, connect, csv_rows, resolve, fetch_market, refresh_logo=None):
+    def __init__(self, connect, csv_rows, resolve, fetch_market, refresh_logo=None, fetch_quotes=None):
         self.connect = connect
         self.csv_rows = csv_rows
         self.resolve = resolve
@@ -172,6 +189,16 @@ class TradingService:
         self.refresh_logo = refresh_logo
         self.locks = [threading.Lock() for _ in range(64)]
         self.provider_slots = threading.BoundedSemaphore(4)
+        self.fetch_quotes = fetch_quotes
+        self.quotes = {}  # symbol -> (read at, pre/post-market quote or None during the session)
+
+    def refresh_quotes(self, symbols, now=None):
+        if not self.fetch_quotes:
+            return
+        symbols, now = sorted(symbols), now or time.time()
+        for offset in range(0, len(symbols), 50):
+            for row in self.fetch_quotes(symbols[offset:offset+50]):
+                self.quotes[row.get("symbol")] = (now, session_quote(row))
 
     def instruments(self, user_id, include_hidden=False):
         instruments = {}
@@ -220,9 +247,14 @@ class TradingService:
                                         change=meta.get("change"), changePercent=meta.get("changePercent"),
                                         asOf=meta.get("asOf"), exchange=meta.get("exchange"))
                             item["name"] = item["name"] or meta["name"]
-                            quote = meta.get("extendedQuote")
                             now = time.time()
-                            if quote and quote["start"] <= now < quote["end"] and now - quote["time"] < 2*HOUR:
+                            read_at, quote = self.quotes.get(meta["symbol"], (0, None))
+                            if now - read_at >= QUOTE_TTL:
+                                # No recent quote: fall back on what the candles say of the current window.
+                                quote = meta.get("extendedQuote")
+                                if not (quote and quote["start"] <= now < quote["end"] and now - quote["time"] < 2*HOUR):
+                                    quote = None
+                            if quote:
                                 item.update(pmPercent=quote["percent"], pmPhase=quote["phase"],
                                             pmPrice=quote.get("price"), pmChange=quote.get("change"))
         return sorted(instruments.values(), key=lambda item: item["identifier"])
@@ -370,7 +402,12 @@ class TradingService:
             try:
                 with closing(self.connect()) as db:
                     users = [row["id"] for row in db.execute("SELECT id FROM users ")]
-                ids = {item["identifier"] for user in users for item in self.instruments(user)}
+                items = [item for user in users for item in self.instruments(user)]
+                ids = {item["identifier"] for item in items}
+                try:
+                    self.refresh_quotes({item["symbol"] for item in items if item.get("symbol")})
+                except Exception as error:
+                    logging.warning("Cours hors séance indisponibles : %s", error)
                 refresh()
             except Exception:
                 logging.exception("Actualisation de la liste de cotations")

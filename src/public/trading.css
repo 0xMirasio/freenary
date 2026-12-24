@@ -36,7 +36,7 @@
   display: flex;
   flex-direction: column;
 }
-.market-header, .market-controls, .market-watch-heading, .market-footer {
+.market-header, .market-controls, .market-watch-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -123,14 +123,6 @@
 }
 .market-readout:not(:empty), .market-measure { padding: 3px 6px; }
 .market-measure { margin-top: 3px; }
-.market-footer {
-  min-height: 30px;
-  padding: 4px 12px;
-  border-top: 1px solid var(--line);
-  color: var(--ink2);
-  font-size: 10px;
-}
-.market-footer a { color: inherit; white-space: nowrap; }
 .market-watch-heading { min-height: 48px; padding: 8px 11px; border-bottom: 1px solid var(--line); }
 .market-watch-heading button { padding: 2px 8px; font-size: 20px; line-height: 1.1; }
 #watchForm:not([hidden]) { display: flex; padding: 8px; gap: 5px; }
@@ -191,8 +183,7 @@
   .market-controls { gap: 2px; padding-inline: 4px; }
   .market-buttons button { padding-inline: 5px; }
   .market-quote strong { font-size: 16px; }
-  .market-footer { flex-wrap:wrap; }
-  .watch-table th:first-child { min-width: 91px; }
+    .watch-table th:first-child { min-width: 91px; }
   .watch-instrument strong, .watch-instrument small { max-width: min(94px, calc(20vw / var(--hud,1))); }
 }
 .watch-table tbody tr.market-selected { background: var(--s2); }
@@ -315,3 +306,4 @@
 }
 .market-quote #marketChange strong { font-size: 15px; }
 .market-quote #marketSession strong { font-size: 13px; }
+#marketArchiveStatus:empty { display: none; }
