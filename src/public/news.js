@@ -110,26 +110,34 @@ function logoOf(identifier, label) {
   return logo;
 }
 
-/* One chip per share that has stories, sorted by ticker. */
+/* A drop-down of the shares that have stories, sorted by ticker (a native list cannot show logos). */
 function renderFilter() {
   const items = state.config.instruments.filter(item => item.articles).sort((a, b) => ticker(a).localeCompare(ticker(b)));
   if (!items.some(item => item.identifier === state.filter)) state.filter = '';
-  const chip = (identifier, label, title) => {
-    const button = node('button', null, 'news-chip'); button.type = 'button'; button.title = title;
+  const box = $('#newsFilter'), menu = box.querySelector('.news-menu');
+  const face = (identifier, label) => [...(identifier ? [logoOf(identifier, label)] : []), node('span', label)];
+  const show = item => box.querySelector('summary').replaceChildren(...face(item?.identifier || '', item ? ticker(item) : 'Toutes'));
+  const option = item => {
+    const identifier = item?.identifier || '';
+    const button = node('button', null, 'news-option'); button.type = 'button';
     button.setAttribute('aria-pressed', String(state.filter === identifier));
-    if (identifier) button.append(logoOf(identifier, label));
-    button.append(node('span', label));
+    button.append(...face(identifier, item ? ticker(item) : 'Toutes'));
+    if (item?.name) button.append(node('small', item.name));
     button.addEventListener('click', () => {
-      state.filter = identifier; state.page = 1;
-      for (const other of $('#newsFilter').children) other.setAttribute('aria-pressed', String(other === button));
+      state.filter = identifier; state.page = 1; box.open = false;
+      for (const other of menu.children) other.setAttribute('aria-pressed', String(other === button));
+      show(item);
       loadArticles().catch(error => message(error.message, true));
     });
     return button;
   };
-  const bar = $('#newsFilter'), scroll = bar.scrollLeft;
-  bar.replaceChildren(chip('', 'Toutes', ''), ...items.map(item => chip(item.identifier, ticker(item), item.name || item.identifier)));
-  bar.scrollLeft = scroll;
+  const scroll = menu.scrollTop;
+  show(items.find(item => item.identifier === state.filter));
+  menu.replaceChildren(option(null), ...items.map(option));
+  menu.scrollTop = scroll;
 }
+document.addEventListener('click', event => { if (!$('#newsFilter').contains(event.target)) $('#newsFilter').open = false; });
+document.addEventListener('keydown', event => { if (event.key === 'Escape') $('#newsFilter').open = false; });
 
 function renderTokens() {
   const select = $('#newsToken'); const previous = select.value;

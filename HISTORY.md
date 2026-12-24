@@ -250,3 +250,7 @@ The notes under the chart are gone; the chart library's credit, which its licenc
 
 News are filtered with a row of chips, logo and ticker, sorted by ticker; cards show the ticker instead of the ISIN.
 A logo drawn in white gets a dark background there.
+
+## 1.7.9
+
+The news filter is a drop-down list again, each line with logo, ticker and share name.

@@ -48,10 +48,15 @@
 .news-delete:hover{color:var(--red-ink);background:var(--red-bg)}
 .news-delete svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 @media (hover:hover) and (pointer:fine){.news-item:hover{border-color:rgba(96,156,255,.55);box-shadow:0 0 0 4px rgba(72,135,255,.10),0 14px 40px rgba(56,118,255,.16)}}
-/* v1.7.8: filter by ticker */
-.news-filter{display:flex;gap:8px;overflow-x:auto;padding:2px 0 14px;scrollbar-width:thin;overscroll-behavior-x:contain}
-.news-chip{display:flex;align-items:center;gap:7px;flex:none;min-height:36px;padding:4px 13px 4px 5px;border:1px solid var(--line);border-radius:22px;background:var(--paper);color:var(--ink);font:600 12.5px Manrope,sans-serif;cursor:pointer}
-.news-chip:first-child{padding-left:15px;padding-right:15px}
-.news-chip .news-logo{width:26px;height:26px;font-size:8px}.news-chip .news-logo img{padding:2px}
-.news-chip[aria-pressed="true"]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,var(--paper))}
+/* filter by ticker: a drop-down */
+.news-feed.card,.news-feed .card-heading{overflow:visible}
+.news-filter{position:relative;flex:none;min-width:200px}
+.news-filter summary{display:flex;align-items:center;gap:9px;height:42px;padding:0 12px;list-style:none;border:1px solid var(--line2);border-radius:12px;background:var(--paper);font:600 13px Manrope,sans-serif;cursor:pointer}
+.news-filter summary::-webkit-details-marker{display:none}
+.news-filter summary::after{content:'';width:7px;height:7px;margin:-4px 2px 0 auto;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.news-menu{position:absolute;z-index:30;top:48px;right:0;width:max(100%,300px);max-height:min(55vh,420px);overflow-y:auto;overscroll-behavior:contain;padding:6px;border:1px solid var(--line2);border-radius:14px;background:var(--paper);box-shadow:0 18px 45px rgba(0,0,0,.35)}
+.news-option{display:flex;align-items:center;gap:10px;width:100%;min-height:42px;padding:6px 10px;border:0;border-radius:9px;background:none;color:var(--ink);font:600 13px Manrope,sans-serif;text-align:left;cursor:pointer}
+.news-option small{flex:1;min-width:0;color:var(--muted);font:11px 'DM Sans',sans-serif;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.news-option:hover{background:var(--s2)}.news-option[aria-pressed="true"]{background:color-mix(in srgb,var(--accent) 18%,transparent)}
+.news-filter .news-logo{width:26px;height:26px;font-size:8px}.news-filter .news-logo img{padding:2px}
 .news-logo.light img{background:#1d2126}
