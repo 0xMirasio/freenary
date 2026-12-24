@@ -1,3 +1,4 @@
+import { sessionIcon } from '/trading-session.js?v=20261224-v174';
 const folderIcon = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></svg>';
 const trashIcon = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>';
 
@@ -55,7 +56,7 @@ export function mountWatchlist({list, rootDrop, status, api, logo, select, reloa
   function folderRow(folder, depth) {
     const row = el('tr', null, 'watch-folder-row');
     const cell = el('td');
-    cell.colSpan = 6;
+    cell.colSpan = 3;
     cell.style.paddingInlineStart = (4 + Math.min(depth, 7) * 11) + 'px';
     const line = el('div', null, 'watch-folder-line');
     const button = el('button', null, 'watch-folder-toggle watch-drag-handle');
@@ -92,13 +93,25 @@ export function mountWatchlist({list, rootDrop, status, api, logo, select, reloa
     button.append(logo(item), identity);
     button.addEventListener('click', () => select(item.identifier));
     const first = el('td');
-    first.style.paddingInlineStart = (3 + Math.min(depth, 3) * 7) + 'px';
+    first.style.paddingInlineStart = (10 + Math.min(depth, 3) * 9) + 'px';
     first.append(button);
-    const price = el('td', Number.isFinite(item.price) ? decimal.format(item.price) : '—', 'watch-money');
+    // Price, day change and, outside the session, the pre or post-market quote.
+    const quote = el('td', null, 'watch-quote');
+    const price = el('span', Number.isFinite(item.price) ? decimal.format(item.price) : '—', 'watch-price');
     if (item.currency) price.append(el('small', item.currency));
-    const pm = el('td', Number.isFinite(item.pmPercent) ? percentText(item.pmPercent) : '0 %',
-                  `watch-pm ${direction(item.pmPercent)}`);
-    pm.title = item.pmPhase === 'pre' ? 'Prémarché' : item.pmPhase === 'post' ? 'Postmarché' : 'Pré ou postmarché indisponible';
+    const day = el('span', null, `watch-day ${direction(item.change)}`);
+    day.append(el('span', signedText(item.change)), el('span', percentText(item.changePercent)));
+    quote.append(price, day);
+    if (item.pmPhase && Number.isFinite(item.pmPercent)) {
+      const pm = el('span', null, 'watch-pm');
+      pm.innerHTML = sessionIcon(item.pmPhase);
+      if (Number.isFinite(item.pmPrice)) pm.append(el('span', decimal.format(item.pmPrice)));
+      const move = el('span', null, `watch-pm-move ${direction(item.pmPercent)}`);
+      if (Number.isFinite(item.pmChange)) move.append(el('span', signedText(item.pmChange)));
+      move.append(el('span', percentText(item.pmPercent)));
+      pm.append(move);
+      quote.append(pm);
+    }
     const actions = el('td');
     const remove = el('button', null, 'watch-remove');
     remove.type = 'button';
@@ -119,8 +132,7 @@ export function mountWatchlist({list, rootDrop, status, api, logo, select, reloa
       }
     });
     actions.append(remove);
-    row.append(first, price, el('td', signedText(item.change), direction(item.change)),
-      el('td', percentText(item.changePercent), direction(item.changePercent)), pm, actions);
+    row.append(first, quote, actions);
     row.addEventListener('click', event => { if (!event.target.closest('button')) select(item.identifier); });
     if (focused === item.identifier) requestAnimationFrame(() => button.focus({preventScroll:true}));
     return row;
@@ -156,7 +168,7 @@ export function mountWatchlist({list, rootDrop, status, api, logo, select, reloa
     addBranch(null, 0);
     if (!nodes.size) {
       const row = el('tr'), cell = el('td', 'Aucun instrument suivi.');
-      cell.colSpan = 6;
+      cell.colSpan = 3;
       row.append(cell);
       list.append(row);
     }
@@ -208,6 +220,8 @@ export function mountWatchlist({list, rootDrop, status, api, logo, select, reloa
 
   list.addEventListener('pointerdown', event => {
     if (busy || event.button !== 0 || !event.target.closest('.watch-drag-handle')) return;
+    // With a finger the list must scroll: a row is moved by its logo (or folder icon) only.
+    if (event.pointerType === 'touch' && !event.target.closest('.market-logo, svg')) return;
     const row = event.target.closest('tr[data-node]');
     if (!row) return;
     drag = {key:row.dataset.node, id:event.pointerId, x:event.clientX, y:event.clientY, active:false};

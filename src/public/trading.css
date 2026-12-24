@@ -269,3 +269,49 @@
 }
 /* The price chart keeps its own scale: its pointer maths expects unzoomed pixels. */
 #marketCanvas { zoom: calc(1 / var(--hud, 1)); }
+
+/* v1.7.4: quote header and watch list laid out like the TradingView app */
+.market-header { justify-content: flex-start; flex-wrap: wrap; gap: 8px 28px; }
+.market-header .market-logo { width: 42px; height: 42px; border-radius: 50%; }
+.market-header h1 { font-size: 19px; line-height: 1.2; }
+.market-header p { font-size: 12px; margin-top: 1px; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.market-quote { text-align: left; }
+.market-quote .market-last { display: flex; align-items: baseline; gap: 5px; }
+.market-quote strong { display: inline; }
+.market-quote .market-last strong { font-size: 27px; font-weight: 700; letter-spacing: -.5px; }
+.market-quote small { font-size: 11px; color: var(--ink2); }
+#marketChange, #marketSession { display: flex; align-items: center; gap: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
+#marketChange strong, #marketSession strong { font-weight: 650; white-space: pre; }
+#marketSession:empty { display: none; }
+.market-quote #marketSession span { display: inline; font-size: 13px; }
+.session-icon { width: 15px; height: 15px; flex: none; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.session-pre { stroke: #f0962e; }
+.session-post { stroke: #8f8bf0; }
+.watch-table { table-layout: auto; }
+.watch-table tbody td { padding: 9px 4px; vertical-align: middle; }
+.watch-table tbody td:first-child { max-width: 0; width: 100%; }
+.watch-instrument { gap: 11px; }
+.watch-instrument .market-logo { width: 36px; height: 36px; border-radius: 50%; font-size: 10px; }
+.watch-instrument > span:last-child { flex: 1; }
+.watch-instrument .market-logo { flex: none; }
+.watch-instrument strong { font-size: 14px; }
+.watch-instrument small { font-size: 11.5px; margin-top: 1px; }
+.watch-instrument strong, .watch-instrument small { max-width: none; }
+.watch-quote { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.watch-quote > span { display: block; }
+.watch-price { font-size: 14px; }
+.watch-price small { margin-left: 3px; font-size: 9px; color: var(--ink2); }
+.watch-day { display: flex !important; justify-content: flex-end; gap: 6px; font-size: 12px; }
+.watch-pm { display: flex !important; justify-content: flex-end; align-items: center; gap: 5px; margin-top: 2px; font-size: 11.5px; }
+.watch-pm-move { display: flex; gap: 5px; }
+.watch-table td:last-child { width: 1%; padding-right: 6px; }
+.watch-remove { opacity: .45; }
+.watch-remove:hover { opacity: 1; }
+.watch-folder-row td { padding-block: 5px !important; max-width: none !important; }
+@media (max-width: 460px) {
+  .watch-table th, .watch-table td { font-size: 12px; }
+  .watch-instrument strong, .watch-instrument small { max-width: none; }
+  .watch-instrument .market-logo { width: 36px; height: 36px; font-size: 10px; }
+}
+.market-quote #marketChange strong { font-size: 15px; }
+.market-quote #marketSession strong { font-size: 13px; }

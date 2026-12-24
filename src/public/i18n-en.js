@@ -629,6 +629,11 @@ export const EN = {
 "Petit": "Small",
 "Moyen": "Medium",
 "Grand": "Large",
+"à la fermeture": "at close",
+"en direct": "live",
+"prémarché": "pre-market",
+"postmarché": "post-market",
+"Cours": "Price",
 };
 
 const D = '(.+?)';

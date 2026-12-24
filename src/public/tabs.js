@@ -1,10 +1,13 @@
 import { getView, setView, page } from '/ui-state.js?v=20261220-v150';
+import { addTabIcon } from '/tab-icons.js?v=20261224-v174';
 /* Tab bar shared by the real, virtual and news pages. Panels are [data-tab-panel] elements; the choice is kept in the URL hash. */
 export function mountTabs(bar, { initial, onChange } = {}) {
   const buttons = [...bar.querySelectorAll('[data-tab]')];
   const panels = [...document.querySelectorAll('[data-tab-panel]')];
+  buttons.forEach(addTabIcon);
   const known = new Set(buttons.map(button => button.dataset.tab));
   function select(name, { focus = false, remember = true } = {}) {
+    if (name === 'private' && known.has('manage')) name = 'manage'; // private ISINs are part of "Gestion" now
     if (!known.has(name)) name = initial || buttons[0].dataset.tab;
     for (const button of buttons) {
       const active = button.dataset.tab === name;
@@ -27,7 +30,10 @@ export function mountTabs(bar, { initial, onChange } = {}) {
   for (const button of buttons) button.setAttribute('role', 'tab');
   bar.addEventListener('click', event => {
     const button = event.target.closest('[data-tab]');
-    if (button) select(button.dataset.tab);
+    if (!button) return;
+    select(button.dataset.tab);
+    // In the bottom bar of a phone another section starts from its top.
+    if (getComputedStyle(bar).position === 'fixed') window.scrollTo(0, 0);
   });
   bar.addEventListener('keydown', event => {
     const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];

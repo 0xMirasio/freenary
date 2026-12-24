@@ -46,9 +46,49 @@ function appMode() {
   });
 }
 
+/* TradingView on a phone: the list is the page, the chart is a sheet opened by a row and closed by pulling it down. */
+function chartSheet() {
+  const chart = document.querySelector('.market-chart'), list = document.querySelector('#marketWatch');
+  if (!chart || !list || chart.querySelector('.sheet-grip')) return;
+  const grip = document.createElement('div'); grip.className = 'sheet-grip';
+  const close = document.createElement('button'); close.type = 'button'; close.className = 'sheet-close'; close.textContent = '×'; close.setAttribute('aria-label', 'Fermer');
+  chart.prepend(grip); chart.append(close);
+  const open = () => { chart.style.removeProperty('--drag'); document.body.classList.add('sheet-open'); };
+  const shut = () => { document.body.classList.remove('sheet-open'); chart.style.removeProperty('--drag'); };
+  list.addEventListener('click', event => {
+    if (event.target.closest('.watch-remove')) return;
+    if (event.target.closest('tr[data-node^="tracker:"]')) open();
+  });
+  close.addEventListener('click', shut);
+  // The sheet follows the finger; a long or quick pull closes it, a short one springs back.
+  let pull = null;
+  const header = chart.querySelector('.market-header');
+  for (const area of [grip, header]) area.addEventListener('pointerdown', event => {
+    pull = { id: event.pointerId, y: event.clientY, at: event.timeStamp, distance: 0 };
+    area.setPointerCapture?.(event.pointerId);
+    chart.classList.add('dragging');
+  });
+  chart.addEventListener('pointermove', event => {
+    if (event.pointerId !== pull?.id) return;
+    pull.distance = Math.max(0, event.clientY - pull.y);
+    chart.style.setProperty('--drag', pull.distance + 'px');
+  });
+  const release = event => {
+    if (event.pointerId !== pull?.id) return;
+    const { distance, at } = pull;
+    pull = null;
+    chart.classList.remove('dragging');
+    if (distance > 120 || (distance > 40 && distance / Math.max(1, event.timeStamp - at) > .5)) shut();
+    else chart.style.removeProperty('--drag');
+  };
+  chart.addEventListener('pointerup', release);
+  chart.addEventListener('pointercancel', release);
+}
+
 function start() {
   addIcons();
   appMode();
+  chartSheet();
   let queued = false;
   const paint = () => { queued = false; document.querySelectorAll('table').forEach(labelTable); };
   const queue = () => { if (!queued) { queued = true; requestAnimationFrame(paint); } };

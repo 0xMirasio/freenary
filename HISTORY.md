@@ -219,3 +219,12 @@ remove the old home-screen icon and add it again for this to apply.
 
 The green candlestick logo replaces the "F" in the header and appears on the phone sign-in page. The home-screen icon
 addresses change so that iOS drops the cached image.
+
+## 1.7.4
+
+TradingView laid out like the TradingView app: each row of the watch list shows ticker and name, price, day change and,
+outside the session, the pre or post-market price and change (sun or moon). The chart header shows the price, the
+change ("at close" or "live") and the pre/post-market line. On a phone the list is the page; touching a share raises its
+chart in a sheet that is pulled down to close, with periods and tools grouped under the chart. A row is moved by its
+logo so that the list scrolls under the finger.
+Sections have icons; on a phone they are a bar at the bottom, above the main one. "ISIN privés" is now part of "Gestion".

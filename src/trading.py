@@ -78,7 +78,8 @@ def extended_quote(bars, meta, now):
         reference = next((bar[4] for bar in reversed(bars) if bar[0] < start and not bar[6]), None)
     if reference is None or reference <= 0:
         return None
-    return {**window, "time": last[0], "percent": (last[4] - reference) / reference * 100}
+    return {**window, "time": last[0], "percent": (last[4] - reference) / reference * 100,
+            "price": last[4], "change": last[4] - reference}
 
 
 LIVE_REFRESH = 60  # seconds between provider calls while a market is trading
@@ -133,6 +134,7 @@ def extract_bars(market, interval):
         "timezone": meta.get("exchangeTimezoneName") or "UTC",
         "name": meta.get("longName") or meta.get("shortName"),
         "symbol": meta.get("symbol"),
+        "exchange": meta.get("fullExchangeName"),
         "price": price if isinstance(price, (int, float)) and math.isfinite(price) else bars[-1][4],
         "asOf": meta.get("regularMarketTime") or bars[-1][0],
         "extendedWindows": current_extended_windows(meta) if interval == "1h" else [],
@@ -215,12 +217,14 @@ class TradingService:
                             meta = json.loads(row["metadata"])
                             item = instruments[row["identifier"]]
                             item.update(symbol=meta["symbol"], price=meta["price"], currency=meta["currency"],
-                                        change=meta.get("change"), changePercent=meta.get("changePercent"))
+                                        change=meta.get("change"), changePercent=meta.get("changePercent"),
+                                        asOf=meta.get("asOf"), exchange=meta.get("exchange"))
                             item["name"] = item["name"] or meta["name"]
                             quote = meta.get("extendedQuote")
                             now = time.time()
                             if quote and quote["start"] <= now < quote["end"] and now - quote["time"] < 2*HOUR:
-                                item.update(pmPercent=quote["percent"], pmPhase=quote["phase"])
+                                item.update(pmPercent=quote["percent"], pmPhase=quote["phase"],
+                                            pmPrice=quote.get("price"), pmChange=quote.get("change"))
         return sorted(instruments.values(), key=lambda item: item["identifier"])
 
     def watch(self, user_id, identifier, remove=False):

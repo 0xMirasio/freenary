@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Freenary"><link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=173"><meta name="theme-color" content="#121518"><link rel="icon" type="image/svg+xml" href="/logo.svg"><link rel="manifest" href="/manifest.webmanifest?v=173">
   <title>TradingView — Freenary</title>
-  <link rel="stylesheet" href="/styles.css?v=20261224-v173"><link rel="stylesheet" href="/themes.css?v=20261220-v136">
-  <link rel="stylesheet" href="/trading.css?v=20261223-v170">
-  <link rel="stylesheet" href="/mobile.css?v=20261224-v173">
+  <link rel="stylesheet" href="/styles.css?v=20261224-v174"><link rel="stylesheet" href="/themes.css?v=20261220-v136">
+  <link rel="stylesheet" href="/trading.css?v=20261224-v174">
+  <link rel="stylesheet" href="/mobile.css?v=20261224-v174">
 </head>
 <body class="trading-page">
   <header class="topbar">
@@ -27,7 +27,9 @@
             <div><h1 id="marketName">Sélectionnez un instrument</h1><p id="marketSymbol"></p></div>
           </div>
           <div class="market-quote">
-            <strong id="marketPrice"></strong><span id="marketChange"></span>
+            <div class="market-last"><strong id="marketPrice"></strong><small id="marketCurrency"></small></div>
+            <div id="marketChange"></div>
+            <div id="marketSession"></div>
           </div>
         </header>
         <div class="market-controls">
@@ -87,14 +89,14 @@
         <div id="watchRootDrop" hidden>Déposer à la racine</div>
         <div class="watch-scroll">
           <table class="watch-table">
-            <thead><tr><th scope="col">Instrument</th><th scope="col">Dernier</th><th scope="col">Var. jour</th><th scope="col">Var. %</th><th scope="col" title="Pré et postmarché">PM</th><th scope="col"><span class="market-visually-hidden">Suivi</span></th></tr></thead>
+            <thead class="market-visually-hidden"><tr><th scope="col">Instrument</th><th scope="col">Cours</th><th scope="col">Suivi</th></tr></thead>
             <tbody id="marketWatch"></tbody>
           </table>
         </div>
       </aside>
     </div>
   </main>
-  <script type="module" src="/shell.js?v=20261224-v173"></script><script type="module" src="/trading.js?v=20261223-v162"></script>
-  <script type="module" src="/mobile.js?v=20261224-v173"></script>
+  <script type="module" src="/shell.js?v=20261224-v174"></script><script type="module" src="/trading.js?v=20261224-v174"></script>
+  <script type="module" src="/mobile.js?v=20261224-v174"></script>
 </body>
 </html>

@@ -3,7 +3,8 @@ import {
 } from './vendor/lightweight-charts-5.2.0.mjs';
 import { getView, setView } from '/ui-state.js?v=20261220-v150';
 import { calculateTrend, trendLines } from './trading-indicators.js?v=20261202-archive';
-import { mountWatchlist } from './trading-watchlist.js?v=20261202-workspace';
+import { mountWatchlist } from './trading-watchlist.js?v=20261224-v174';
+import { sessionIcon } from '/trading-session.js?v=20261224-v174';
 import { mountTrades } from './trading-trades.js?v=20261223-v162';
 import { mountResistance } from './trading-drawings.js?v=20261202-delete';
 
@@ -301,9 +302,13 @@ async function select(identifier, preserveView = false) {
     const result = await api('/api/trading/history?' + historyQuery(identifier, previouslyArchived));
     if (token !== chartRequest) return;
     if (result.interval === '1h' && result.symbol && item) {
-      for (const key of ['symbol', 'name', 'price', 'currency', 'change', 'changePercent']) {
+      for (const key of ['symbol', 'name', 'price', 'currency', 'change', 'changePercent', 'asOf', 'exchange']) {
         if (result[key] != null) item[key] = result[key];
       }
+      const session = result.extendedQuote, now = Date.now() / 1000;
+      const current = session && session.start <= now && now < session.end && now - session.time < 7200;
+      Object.assign(item, current ? { pmPhase: session.phase, pmPercent: session.percent, pmPrice: session.price, pmChange: session.change }
+        : { pmPhase: null, pmPercent: null, pmPrice: null, pmChange: null });
     }
     replaceCandles(result, preserveView);
     $('#marketStatus').textContent = candles.length ? '' : 'Historique indisponible pour cette période et cet instrument.';
@@ -371,23 +376,38 @@ async function loadArchive(range) {
 }
 chart.timeScale().subscribeVisibleLogicalRangeChange(loadArchive);
 
+const LIVE_DELAY = 20 * 60; // some exchanges are published 15 minutes late
 function renderHeader() {
   const item = instruments.find(instrument => instrument.identifier === selected);
-  const title = data?.name || item?.name || selected || 'Sélectionnez un instrument';
-  $('#marketName').textContent = title;
-  $('#marketName').title = title;
   const symbol = data?.symbol || item?.symbol;
-  $('#marketSymbol').textContent = [symbol, selected !== symbol ? selected : '', data?.currency].filter(Boolean).join(' · ');
+  const name = data?.name || item?.name || '';
+  const exchange = data?.exchange || item?.exchange;
+  $('#marketName').textContent = symbol || selected || 'Sélectionnez un instrument';
+  $('#marketSymbol').textContent = [name && name !== symbol ? name : '', exchange].filter(Boolean).join(' • ');
+  $('#marketSymbol').title = [name, selected].filter(Boolean).join(' · ');
   const headerLogo = $('#marketLogo');
   headerLogo.hidden = !item;
   if (item) logo(item, headerLogo);
-  const price = data?.price ?? item?.price;
-  $('#marketPrice').textContent = Number.isFinite(price) ? money(price, data?.currency || item?.currency) : '';
-  const intraday = data?.change ?? item?.change;
-  const intradayPercent = data?.changePercent ?? item?.changePercent;
+  // The watch list holds the freshest hourly quote; the history of a long period may be a day old.
+  const price = item?.price ?? data?.price;
+  $('#marketPrice').textContent = Number.isFinite(price) ? decimal.format(price) : '';
+  $('#marketCurrency').textContent = Number.isFinite(price) ? item?.currency || data?.currency || '' : '';
+  const intraday = item?.change ?? data?.change;
+  const intradayPercent = item?.changePercent ?? data?.changePercent;
+  const asOf = item?.asOf ?? data?.asOf;
+  const live = !item?.pmPhase && asOf && Date.now() / 1000 - asOf < LIVE_DELAY;
   const change = $('#marketChange');
   change.className = direction(intraday);
-  change.textContent = Number.isFinite(intraday) ? `${signedText(intraday)} (${percentText(intradayPercent)})` : '';
+  change.replaceChildren();
+  if (Number.isFinite(intraday)) change.append(el('strong', `${signedText(intraday)}  ${percentText(intradayPercent)}`), el('small', live ? 'en direct' : 'à la fermeture'));
+  const session = $('#marketSession');
+  session.replaceChildren();
+  if (item?.pmPhase && Number.isFinite(item.pmPercent)) {
+    session.innerHTML = sessionIcon(item.pmPhase);
+    if (Number.isFinite(item.pmPrice)) session.append(el('span', decimal.format(item.pmPrice)));
+    const move = el('strong', [Number.isFinite(item.pmChange) ? signedText(item.pmChange) : '', percentText(item.pmPercent)].filter(Boolean).join('  '), direction(item.pmPercent));
+    session.append(move, el('small', item.pmPhase === 'pre' ? 'prémarché' : 'postmarché'));
+  }
   $('#marketExtended').hidden = !data?.hasExtended;
   const notes = [];
   if (candles.length) {
