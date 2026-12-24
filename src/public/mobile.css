@@ -28,8 +28,7 @@
   body .news-feed .card-heading { flex-wrap: wrap; gap: 8px; }
   body .news-feed.card { padding: 0; border-radius: 0; }
   body .news-feed .card-heading > div { display: none; }
-  body .news-feed .variation-control { width: 100%; }
-  body .news-feed .variation-control select { flex: 1; min-width: 0; }
+  body .news-filter { scrollbar-width: none; padding-bottom: 12px; }
   body .news-list { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   body .news-item { padding: 14px 14px 10px; border-radius: 18px; scroll-margin-top: calc(var(--sat) + var(--head) + 8px); }
   body .news-item h3 { font-size: 16.5px; }

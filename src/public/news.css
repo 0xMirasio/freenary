@@ -48,3 +48,10 @@
 .news-delete:hover{color:var(--red-ink);background:var(--red-bg)}
 .news-delete svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 @media (hover:hover) and (pointer:fine){.news-item:hover{border-color:rgba(96,156,255,.55);box-shadow:0 0 0 4px rgba(72,135,255,.10),0 14px 40px rgba(56,118,255,.16)}}
+/* v1.7.8: filter by ticker */
+.news-filter{display:flex;gap:8px;overflow-x:auto;padding:2px 0 14px;scrollbar-width:thin;overscroll-behavior-x:contain}
+.news-chip{display:flex;align-items:center;gap:7px;flex:none;min-height:36px;padding:4px 13px 4px 5px;border:1px solid var(--line);border-radius:22px;background:var(--paper);color:var(--ink);font:600 12.5px Manrope,sans-serif;cursor:pointer}
+.news-chip:first-child{padding-left:15px;padding-right:15px}
+.news-chip .news-logo{width:26px;height:26px;font-size:8px}.news-chip .news-logo img{padding:2px}
+.news-chip[aria-pressed="true"]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,var(--paper))}
+.news-logo.light img{background:#1d2126}

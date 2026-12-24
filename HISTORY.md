@@ -245,3 +245,8 @@ Pre-market and post-market prices are read from Yahoo's quote feed: the chart fe
 pre-market, so the line was missing. After the post-market the last price stays until the next pre-market.
 On a phone the price axis of a chart can be dragged with a finger: nothing scrolls behind the open sheet.
 The notes under the chart are gone; the chart library's credit, which its licence asks for, is in the account menu.
+
+## 1.7.8
+
+News are filtered with a row of chips, logo and ticker, sorted by ticker; cards show the ticker instead of the ISIN.
+A logo drawn in white gets a dark background there.

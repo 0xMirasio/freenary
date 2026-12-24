@@ -101,7 +101,8 @@ class NewsService:
         known = {item["identifier"]: item for item in self.instruments(user_id)}  # same list and order as TradingView
         for identifier in tracked:
             known.setdefault(identifier, {"identifier": identifier, "name": None, "sources": ["Ajouté"]})
-        instruments = [{"identifier": item["identifier"], "name": item.get("name"), "sources": item.get("sources", []),
+        instruments = [{"identifier": item["identifier"], "name": item.get("name"), "symbol": item.get("symbol"),
+                        "sources": item.get("sources", []),
                         "tracked": item["identifier"] in tracked, "articles": counts.get(item["identifier"], 0)}
                        for item in known.values()]
         return {"tokens": tokens, "instruments": instruments, "defaultTime": DEFAULT_TIME}

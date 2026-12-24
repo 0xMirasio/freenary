@@ -79,10 +79,56 @@ function renderInstruments() {
   }
   $('#newsCount').textContent = `${state.selected.size} sélectionné${state.selected.size > 1 ? 's' : ''}`;
   $('#newsAll').checked = items.length > 0 && state.selected.size === items.length;
-  const filter = $('#newsFilter'); const current = state.filter;
-  filter.replaceChildren(new Option('Toutes', ''), ...items.filter(item => item.articles).map(item => new Option(item.identifier, item.identifier)));
-  filter.value = items.some(item => item.articles && item.identifier === current) ? current : '';
-  state.filter = filter.value;
+  renderFilter();
+}
+
+const ticker = item => item?.symbol || item?.identifier;
+
+/* A logo drawn in white on nothing needs a dark disc to be seen. */
+function isWhite(image) {
+  const canvas = document.createElement('canvas'); canvas.width = canvas.height = 24;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  context.drawImage(image, 0, 0, 24, 24);
+  const pixels = context.getImageData(0, 0, 24, 24).data;
+  let seen = 0, clear = 0;
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i + 3] < 40) { clear++; continue; }
+    if (Math.min(pixels[i], pixels[i + 1], pixels[i + 2]) < 225) return false;
+    seen++;
+  }
+  return seen > 0 && clear > 0;
+}
+
+function logoOf(identifier, label) {
+  const logo = node('span', label.slice(0, 3), 'news-logo'), image = node('img');
+  image.alt = ''; image.loading = 'lazy'; image.addEventListener('error', () => image.remove(), { once: true });
+  image.addEventListener('load', () => {
+    logo.firstChild.textContent = '';  // the letters only stand in for a missing picture
+    logo.classList.toggle('light', isWhite(image));
+  }, { once: true });
+  image.src = '/icons/' + encodeURIComponent(identifier) + '.png'; logo.append(image);
+  return logo;
+}
+
+/* One chip per share that has stories, sorted by ticker. */
+function renderFilter() {
+  const items = state.config.instruments.filter(item => item.articles).sort((a, b) => ticker(a).localeCompare(ticker(b)));
+  if (!items.some(item => item.identifier === state.filter)) state.filter = '';
+  const chip = (identifier, label, title) => {
+    const button = node('button', null, 'news-chip'); button.type = 'button'; button.title = title;
+    button.setAttribute('aria-pressed', String(state.filter === identifier));
+    if (identifier) button.append(logoOf(identifier, label));
+    button.append(node('span', label));
+    button.addEventListener('click', () => {
+      state.filter = identifier; state.page = 1;
+      for (const other of $('#newsFilter').children) other.setAttribute('aria-pressed', String(other === button));
+      loadArticles().catch(error => message(error.message, true));
+    });
+    return button;
+  };
+  const bar = $('#newsFilter'), scroll = bar.scrollLeft;
+  bar.replaceChildren(chip('', 'Toutes', ''), ...items.map(item => chip(item.identifier, ticker(item), item.name || item.identifier)));
+  bar.scrollLeft = scroll;
 }
 
 function renderTokens() {
@@ -136,16 +182,15 @@ function when(seconds) {
 
 const opened = new Set();
 /* One story: who it is about, how it weighs, its title, then the text folded until asked for. */
-function articleCard(article, name) {
+function articleCard(article, instrument) {
+  const name = instrument?.name, symbol = ticker(instrument) || article.identifier;
   const sentiment = ['bullish', 'bearish'].includes(article.sentiment) ? article.sentiment : 'neutral';
   const score = Math.min(5, Math.max(1, Number(article.score) || 3));
   const card = node('article', null, `news-item news-${sentiment} news-score-${score}`);
 
-  const logo = node('span', article.identifier.slice(0, 3), 'news-logo'), image = node('img');
-  image.alt = ''; image.loading = 'lazy'; image.addEventListener('error', () => image.remove(), { once: true });
-  image.src = '/icons/' + encodeURIComponent(article.identifier) + '.png'; logo.append(image);
+  const logo = logoOf(article.identifier, symbol);
   const who = node('div', null, 'news-who');
-  who.append(node('strong', name || article.identifier), node('small', [name ? article.identifier : '', when(article.createdAt)].filter(Boolean).join(' · ')));
+  who.append(node('strong', name || symbol), node('small', [name ? symbol : '', when(article.createdAt)].filter(Boolean).join(' · ')));
   const head = node('header', null, 'news-head');
   head.append(logo, who, node('span', { bullish: '▲ Bullish', neutral: '● Neutre', bearish: '▼ Bearish' }[sentiment], 'news-sentiment'));
 
@@ -196,8 +241,8 @@ async function loadArticles() {
   state.page = data.page;
   const list = $('#newsList'); list.replaceChildren();
   if (!data.articles.length) list.append(node('p', 'Aucune actualité reçue pour le moment. Ouvrez l’onglet « Générer tâches planifiées » pour alimenter ce flux.', 'muted'));
-  const names = new Map((state.config?.instruments || []).map(item => [item.identifier, item.name]));
-  for (const article of data.articles) list.append(articleCard(article, names.get(article.identifier)));
+  const known = new Map((state.config?.instruments || []).map(item => [item.identifier, item]));
+  for (const article of data.articles) list.append(articleCard(article, known.get(article.identifier)));
   fitCards();
   pagination(data.page, data.pages);
 }
@@ -214,7 +259,6 @@ $('#newsAddForm').addEventListener('submit', event => {
 $('#newsAll').addEventListener('change', event => {
   state.selected = new Set(event.target.checked ? state.config.instruments.map(item => item.identifier) : []); saveTracked();
 });
-$('#newsFilter').addEventListener('change', event => { state.filter = event.target.value; state.page = 1; loadArticles(); });
 $('#newsTokenForm').addEventListener('submit', async event => {
   event.preventDefault(); $('#newsSetupError').textContent = '';
   try {
